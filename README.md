@@ -53,6 +53,8 @@ When GTT publishes a new timetable, the phone fetches it by itself.
 ## What it cannot show
 
 - The metro and the suburban lines never appear in GTT's live data, and neither do about a fifth of the city trips.
+- Sometimes GTT sends positions but no trips, for example after midnight. The map then shows the vehicles without their
+  delays, and says so.
 - The figures for a line come only from the moments the phone looked: while the app is open, and whenever iOS refreshes
   the widget.
 
@@ -73,8 +75,8 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 On GitHub, **Actions** offers two workflows. GitHub gives a free account $12 of build time a month, and Macs cost $0.062
 a minute.
 
-- **Try the Scriptable version** uses the finished script on a Mac, with the same browser engine as an iPhone, and saves
-  pictures of the screens. It takes about a minute.
+- **Try the Scriptable version** uses the finished script on a Mac and in an iPhone simulator, and saves pictures of the
+  screens. A stand-in plays Scriptable's part, so a real iPhone can still differ. It takes about 5 minutes.
 - **Build** makes the app of its own, `TorinoTransit.ipa`, with [XcodeGen](https://github.com/yonaskolb/XcodeGen) and
   `project.yml`. It is not in use: installing it takes a paid Apple developer membership, or a tool that signs in with
   the owner's Apple password and has to renew the app every 7 days. `node make-timetable.mjs` puts GTT's current

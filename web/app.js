@@ -101,7 +101,7 @@ function renderNotice() {
   else if (!live) text = 'Starting up…';
   else if (now - live.at > OLD_AFTER) text = `GTT's live feed has stopped. Showing ${clock(live.at)}.`;
   else if (!live.vehicles.length) text = 'No buses or trams are reporting right now.';
-  else if (!live.vehicles.some((v) => v.to)) text = 'GTT only sends positions right now, so delays are unknown.'; // most nights
+  else if (!live.vehicles.some((v) => v.to)) text = 'GTT only sends positions right now, so delays are unknown.'; // seen after midnight
   else if (state.mapProblem) text = "The map background didn't load. Check the phone's connection.";
   else if (engine.updating) text = "Getting GTT's new timetable…";
   else if (expires && expires - now < WARN_BEFORE) text = `This app stops working on ${dayTime(expires)}. Renew it from your computer.`;
