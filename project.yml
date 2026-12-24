@@ -12,7 +12,7 @@ targets:
         type: folder
         buildPhase: resources
     info:
-      path: build/Info.plist
+      path: Info.plist
       properties:
         CFBundleDisplayName: TO Transit
         CFBundleShortVersionString: "1.0"

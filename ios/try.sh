@@ -1,8 +1,9 @@
 #!/bin/bash
 # Uses the app in the iPhone simulator on a Mac, and keeps pictures of it. Give it the built app and an output folder.
 set -euo pipefail
-app=$1 out=$2 id=app.torinotransit
-mkdir -p "$out"
+app=$1 id=app.torinotransit
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
 
 phone=$(xcrun simctl create Trial "iPhone 17")
 trap 'xcrun simctl shutdown "$phone"; xcrun simctl delete "$phone"' EXIT
