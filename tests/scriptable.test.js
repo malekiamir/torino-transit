@@ -1,0 +1,273 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { makePage, makeScript } from '../make-scriptable.mjs';
+
+const AsyncFunction = (async () => {}).constructor;
+const SCRIPT = await makeScript('the page');
+const BRIDGE = await readFile(join(import.meta.dirname, '../scriptable/bridge.js'), 'utf8');
+Uint8Array.fromBase64 ??= (text) => new Uint8Array(Buffer.from(text, 'base64')); // the phone has it, Node 24 not yet
+
+class Data {
+  constructor(bytes) { this.bytes = Buffer.from(bytes); }
+  static fromString = (text) => new Data(text);
+  toBase64String() { return this.bytes.toString('base64'); }
+}
+
+// The bridge asks for the position again after five seconds; no test has to wait for that.
+const patient = (then, ms) => (ms < 1000 ? setTimeout(then, ms) : setTimeout(then, ms).unref());
+
+/**
+ * Runs the script in a pretend Scriptable until `page` is through. `page` plays the app's code on the web page, `gtt` says
+ * what GTT answers, by the end of the address, and `files` is what the phone keeps.
+ */
+async function scriptable({ page = async () => {}, gtt = {}, files = new Map(), config = {}, location }) {
+  const seen = { files, asked: [], opened: [], loads: 0, atOnce: 0, widget: null, completed: false };
+  let window, close;
+  class WebView {
+    async loadHTML(html, address) {
+      assert.deepEqual([html, new URL(address).protocol], ['the page', 'https:']);
+      window = { fetch: async (address) => `network ${address}`, view: this };
+      this.gone = this.asleep = false;
+      new Function('window', 'setTimeout', BRIDGE)(window, patient);
+      if (++seen.loads > 1) return void seen.again?.(window);
+      seen.page = new Promise((resolve, reject) => setImmediate(() => page(window, seen).then(resolve, reject)));
+    }
+    evaluateJavaScript(code, useCallback) {
+      if (!useCallback) {
+        seen.atOnce = 0; // the script has given up on the one before
+        return Promise.resolve(this.gone ? 'undefined' : new Function('scriptable', `return ${code}`)(window.scriptable));
+      }
+      assert.equal(++seen.atOnce, 1, 'one evaluation at a time');
+      return new Promise((resolve) => {
+        const completion = (value) => this.gone || this.asleep || resolve(value);
+        new Function('window', 'scriptable', 'completion', code)(window, window.scriptable, completion);
+      }).finally(() => seen.atOnce--);
+    }
+    present(full) {
+      assert.equal(full, true);
+      return new Promise((resolve) => (close = resolve));
+    }
+  }
+  class Request {
+    constructor(url) { this.url = url; }
+    async load() {
+      const name = this.url.split('/').pop();
+      seen.asked.push(this.headers.Range ? `${name} ${this.headers.Range}` : name);
+      const { status = 200, body = '', headers = {}, wait } = await gtt[name]();
+      if (wait) await wait;
+      this.response = { statusCode: this.headers.Range ? 206 : status, headers };
+      return new Data(body);
+    }
+  }
+  const known = (path) => { if (!files.has(path)) throw new Error(`no file ${path}`); return files.get(path); };
+  const disk = {
+    libraryDirectory: () => 'library', joinPath: (a, b) => (a === 'library' ? 'folder' : b),
+    fileExists: (path) => path === 'folder' || files.has(path), listContents: () => [...files.keys()],
+    read: (path) => new Data(known(path)), readString: (path) => String(known(path)),
+    write: (path, data) => files.set(path, data.bytes), writeString: (path, text) => files.set(path, text),
+    remove: (path) => (known(path), files.delete(path)),
+  };
+  class ListWidget {
+    lines = [];
+    addText(text) { this.lines.push(text); return {}; }
+    addSpacer() {}
+  }
+  const Color = class { static dynamic = () => new Color(); };
+  const Font = new Proxy({}, { get: () => () => ({}) });
+  const globals = {
+    // Waits of seconds take milliseconds here.
+    Timer: { schedule: (ms, _, then) => ({ timer: setTimeout(then, ms / 100), invalidate() { clearTimeout(this.timer); } }) },
+    Data, WebView, Request, ListWidget, Color, Font, FileManager: { local: () => disk },
+    Location: { current: async () => location() }, Safari: { open: (url) => seen.opened.push(url) },
+    URLScheme: { forRunningScript: () => 'scriptable:///run/Torino%20Transit' }, config,
+    Script: { setWidget: (widget) => (seen.widget = widget), complete: () => (seen.completed = true) },
+    console: { warn: (text) => (seen.warnings ??= []).push(text) },
+  };
+  const script = new AsyncFunction(...Object.keys(globals), SCRIPT)(...Object.values(globals));
+  await Promise.race([script, new Promise((resolve) => setImmediate(resolve))]);
+  if (seen.page) await Promise.race([seen.page, script]);
+  close?.();
+  await script;
+  return seen;
+}
+
+const json = (value) => ({ body: JSON.stringify(value) });
+
+test('the page keeps files on the phone, and only there', async () => {
+  const { files, completed } = await scriptable({
+    files: new Map([['seen-1.json', '{"looks": 1}']]),
+    page: async ({ fetch }) => {
+      assert.deepEqual(await (await fetch('saved/')).json(), ['seen-1.json']);
+      assert.deepEqual(await (await fetch('saved/seen-1.json')).json(), { looks: 1 });
+      assert.ok((await fetch('saved/seen-2.json', { method: 'PUT', body: 'Città "42"\n' })).ok);
+      assert.equal(await (await fetch('saved/seen-2.json')).text(), 'Città "42"\n');
+      assert.ok((await fetch('saved/seen-1.json', { method: 'DELETE' })).ok);
+      assert.equal((await fetch('saved/seen-1.json')).status, 404);
+      assert.equal((await fetch('saved/..', { method: 'DELETE' })).status, 400);
+      assert.equal((await fetch('timetable.json')).status, 404); // built into the iPhone app only
+      assert.equal(await fetch('https://tiles.example/style'), 'network https://tiles.example/style');
+    },
+  });
+  assert.deepEqual([...files.keys()], ['seen-2.json']);
+  assert.ok(completed);
+});
+
+test("passes GTT's feeds through unharmed, also big ones, and tells the timetable's version without fetching it", async () => {
+  const big = Buffer.alloc(4_000_001, (n) => n); // more than two pieces
+  big.forEach((_, n) => (big[n] = (n * 31) % 256));
+  const { asked } = await scriptable({
+    gtt: {
+      'vehicle_position.aspx': async () => ({ body: Uint8Array.of(0, 255, 10, 128) }),
+      'gtt_gtfs.zip': async () => ({ body: big, headers: { Etag: '"v7"' } }), // iOS writes ETag like this
+    },
+    page: async ({ fetch }) => {
+      assert.deepEqual([...new Uint8Array(await (await fetch('gtt/vehicle_position')).arrayBuffer())], [0, 255, 10, 128]);
+      assert.equal((await fetch('gtt/timetable', { method: 'HEAD' })).headers.get('ETag'), '"v7"');
+      assert.ok(big.equals(Buffer.from(await (await fetch('gtt/timetable')).arrayBuffer())));
+    },
+  });
+  assert.deepEqual(asked, ['vehicle_position.aspx', 'gtt_gtfs.zip bytes=0-0', 'gtt_gtfs.zip']);
+});
+
+test('a slow answer holds up nothing else, and giving up on it is possible', async () => {
+  let release;
+  const wait = new Promise((resolve) => (release = resolve));
+  await scriptable({
+    gtt: { 'trip_update.aspx': async () => ({ wait, body: 'late' }) },
+    page: async ({ fetch }) => {
+      const slow = fetch('gtt/trip_update');
+      await assert.rejects(fetch('gtt/trip_update', { signal: AbortSignal.timeout(5) }), { name: 'TimeoutError' });
+      assert.ok((await fetch('saved/')).ok);
+      release();
+      assert.equal(await (await slow).text(), 'late');
+    },
+  });
+});
+
+test('no connection, or an error at GTT, is a failed answer and not the end', async () => {
+  await scriptable({
+    gtt: {
+      'trip_update.aspx': async () => { throw new Error('offline'); },
+      'vehicle_position.aspx': async () => ({ status: 503 }),
+    },
+    page: async ({ fetch }) => {
+      const replies = await Promise.all([fetch('gtt/trip_update'), fetch('gtt/vehicle_position'), fetch('saved/')]);
+      assert.deepEqual(replies.map((reply) => reply.status), [502, 502, 200]);
+    },
+  });
+});
+
+test('gives the position while it is wanted, and says when it is not allowed', async () => {
+  let asked = 0;
+  await scriptable({
+    location: () => (asked++, { latitude: 45.07, longitude: 7.68, horizontalAccuracy: 12, altitude: 240 }),
+    page: async (window) => {
+      const found = new Promise((resolve) => (window.locationFound = (...place) => resolve(place)));
+      window.scriptable.location.postMessage(true);
+      assert.deepEqual(await found, [45.07, 7.68, 12]);
+      window.scriptable.location.postMessage(false);
+    },
+  });
+  assert.equal(asked, 1);
+  for (const [message, denied] of [['The operation could not be completed. (kCLErrorDomain error 1.)', true], ['Timed out', false]]) {
+    await scriptable({
+      location: () => { throw new Error(message); },
+      page: async (window) => {
+        const failed = new Promise((resolve) => (window.locationFailed = resolve));
+        window.scriptable.location.postMessage(true);
+        assert.equal(await failed, denied);
+        window.scriptable.location.postMessage(false);
+      },
+    });
+  }
+});
+
+test('links open in Safari instead of replacing the app', async () => {
+  const { opened } = await scriptable({
+    page: async ({ view }) => {
+      assert.equal(view.shouldAllowRequest({ url: 'https://torino-transit.invalid/' }), true);
+      assert.equal(view.shouldAllowRequest({ url: 'about:blank' }), true);
+      assert.equal(view.shouldAllowRequest({ url: 'https://www.gtt.to.it/' }), false);
+    },
+  });
+  assert.deepEqual(opened, ['https://www.gtt.to.it/']);
+});
+
+test('loads the page again when iOS has ended it, but not over and over', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const { loads } = await scriptable({
+    page: ({ view }, seen) => new Promise((resolve, reject) => {
+      seen.again = ({ fetch }) => fetch('saved/').then((reply) => (assert.ok(reply.ok), resolve())).catch(reject);
+      view.gone = true;
+      t.mock.timers.setTime(1_800_000_060_000);
+    }),
+  });
+  assert.equal(loads, 2);
+  await assert.rejects(scriptable({
+    page: ({ view }) => new Promise(() => (view.gone = true)),
+  }), /The page keeps stopping/);
+});
+
+test('gives up on a page that is there but refuses to listen, instead of asking forever', async () => {
+  await assert.rejects(scriptable({
+    page: ({ scriptable: line }) => new Promise(() => {
+      line.next = () => { throw new Error('no'); };
+    }),
+  }), /The page keeps stopping/);
+});
+
+test('a page that only slept along with the phone carries on where it was', async () => {
+  const { loads } = await scriptable({
+    page: async ({ view, fetch }) => {
+      view.asleep = true;
+      await new Promise((resolve) => setTimeout(resolve, 170)); // longer than the script waits for an answer
+      view.asleep = false;
+      assert.ok((await fetch('saved/')).ok);
+    },
+  });
+  assert.equal(loads, 1);
+});
+
+const feeds = { 'vehicle_position.aspx': async () => ({ body: 'positions' }), 'trip_update.aspx': async () => ({ body: 'trips' }) };
+const names = (files) => [...files.keys()].map((name) => name.replace(/\d{10}/, 'time'));
+
+test('the widget looks at the city, keeps what it saw for the app, and shows the share on time', async () => {
+  const days = new Map([
+    ['seen-2026-12-23.json', JSON.stringify({ looks: 9, lines: { '4U': { 8: [10, 1, 1, 0], 9: [10, 0, 2, 1] } } })],
+    ['seen-2026-12-24.json', JSON.stringify({ looks: 1, lines: { '9U': { 8: [20, 5, 1, 0] } } })],
+    ['seen-2026-12-25.json', '{"looks": 1, "li'],
+  ]);
+  const { files, widget, completed } = await scriptable({ gtt: feeds, files: days, config: { runsInWidget: true } });
+  assert.deepEqual(names(files).slice(3), ['look-time-vehicle_position', 'look-time-trip_update']);
+  assert.deepEqual(widget.lines.slice(1, 3), ['75%', 'on time, over 3 days']);
+  assert.match(widget.lines[3], /^Looked at \d\d:\d\d$/);
+  assert.ok(widget.url && widget.refreshAfterDate > new Date() && completed);
+});
+
+test('a widget without a connection leaves nothing half done, and shows itself all the same', async () => {
+  const gtt = { ...feeds, 'trip_update.aspx': async () => { throw new Error('offline'); } };
+  const { files, widget } = await scriptable({ gtt, config: { runsInWidget: true } });
+  assert.equal(files.size, 0);
+  assert.equal(widget.lines[1], 'Tap to open the app');
+  assert.match(widget.lines[2], /^No connection at/);
+});
+
+test('looks nobody goes through do not pile up: the oldest make way', async () => {
+  const old = Array.from({ length: 300 }, (_, n) => `look-${1_700_000_000 + n}`).flatMap((look) => [`${look}-vehicle_position`, `${look}-trip_update`]);
+  const { files } = await scriptable({ gtt: feeds, files: new Map(old.map((name) => [name, ''])), config: { runsInWidget: true } });
+  assert.equal(files.size, 600);
+  assert.ok(!files.has('look-1700000000-trip_update') && files.has('look-1700000001-vehicle_position'));
+});
+
+test('the finished script is whole: every part of it can be read as code', async () => {
+  const page = await makePage();
+  new AsyncFunction(await makeScript(page));
+  const unpacked = new Function(`return ${(await makeScript(page)).match(/^const PAGE = (`[\s\S]*?[^\\]`);$/m)[1]}`)();
+  assert.equal(unpacked, page);
+  const parts = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
+  assert.equal(parts.length, 2);
+  for (const [, code] of parts) new Function(code);
+  assert.deepEqual([...new Set(page.match(/https:\/\/(?!www\.gtt)[\w.-]+/g))].sort(), ['https://tiles.openfreemap.org', 'https://unpkg.com']);
+});

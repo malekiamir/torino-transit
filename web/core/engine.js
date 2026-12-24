@@ -35,11 +35,13 @@ export class Engine {
 
   /** Opens the timetable and the record of what this phone has seen. */
   async start() {
-    try {
-      this.#use(await this.#files.read(SAVED_TIMETABLE));
-    } catch {
-      this.#use(await (await this.#get('timetable.json')).text()); // first start, or a damaged file: use the built-in one
+    const builtIn = async () => (await this.#get('timetable.json')).text();
+    for (const read of [() => this.#files.read(SAVED_TIMETABLE), builtIn]) {
+      try {
+        if (!this.timetable) this.#use(await read());
+      } catch {} // not there, or damaged
     }
+    if (!this.timetable) await this.#download();
     await this.history.load();
   }
 
@@ -59,19 +61,22 @@ export class Engine {
     return this.history.figures(this.timetable.routes);
   }
 
-  /** Gets GTT's current timetable, unless this is the one we have. */
+  /** Looks for a new timetable, at most once an hour. */
   async update(now) {
     if (this.updating || now - this.#checked < TRY_AGAIN) return;
-    this.updating = true;
     this.#checked = now;
+    await this.#download().catch((error) => console.warn('no new timetable:', error)); // the old one knows most trips
+  }
+
+  /** Gets GTT's current timetable, unless it is the one we have. */
+  async #download() {
+    this.updating = true;
     try {
       const version = (await this.#get('gtt/timetable', { method: 'HEAD' })).headers.get('ETag');
-      if (version === this.timetable.version) return;
+      if (version === this.timetable?.version) return;
       const text = await this.#convert(version);
       this.#use(text);
       await this.#files.write(SAVED_TIMETABLE, text);
-    } catch (error) {
-      console.warn('no new timetable:', error); // the old one still knows most trips
     } finally {
       this.updating = false;
     }

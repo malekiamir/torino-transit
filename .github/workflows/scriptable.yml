@@ -1,0 +1,18 @@
+name: Try the Scriptable version
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  webkit:
+    runs-on: macos-26
+    timeout-minutes: 6 # every minute costs
+    steps:
+      - uses: actions/checkout@v7
+      - run: node make-scriptable.mjs
+      - run: swiftc -swift-version 5 tests/webkit/stand-in.swift -o build/stand-in
+      - run: build/stand-in tests/webkit/stand-in.js "build/Torino Transit.js" build/webkit
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Screens
+          path: build/webkit/*.png

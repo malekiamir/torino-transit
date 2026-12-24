@@ -1,12 +1,12 @@
-// Inside the iPhone app, the phone's position comes from the app itself. A web page would have to ask for it again at
-// every start, in the name of "localhost".
+// On the phone, the position comes from the shell around the page: the iPhone app or Scriptable. A web page would have to
+// ask for it again at every start, in the name of an address nobody knows.
 
-const iphone = window.webkit?.messageHandlers?.location;
+const shell = window.webkit?.messageHandlers?.location ?? window.scriptable?.location;
 
-if (iphone) {
+if (shell) {
   const watchers = new Map();
   let last = 0;
-  // The app calls these two.
+  // The shell calls these two.
   window.locationFound = (latitude, longitude, accuracy) => {
     const coords = { latitude, longitude, accuracy, heading: null, speed: null, altitude: null, altitudeAccuracy: null };
     for (const { found } of watchers.values()) found({ coords, timestamp: Date.now() });
@@ -18,12 +18,12 @@ if (iphone) {
   const geolocation = {
     watchPosition(found, failed) {
       watchers.set(++last, { found, failed });
-      iphone.postMessage(true);
+      shell.postMessage(true);
       return last;
     },
     clearWatch(id) {
       watchers.delete(id);
-      if (!watchers.size) iphone.postMessage(false);
+      if (!watchers.size) shell.postMessage(false);
     },
     getCurrentPosition(found, failed) {
       const id = geolocation.watchPosition(

@@ -1,0 +1,258 @@
+// Runs the finished Scriptable script with the engines it meets on the phone: JavaScriptCore plays Scriptable, and a
+// WKWebView plays its web view. There is no WebKit for Windows, but GitHub's Macs have it.
+//
+//   swiftc -swift-version 5 stand-in.swift -o stand-in
+//   ./stand-in stand-in.js "Torino Transit.js" <folder for pictures and kept files>
+
+import AppKit
+import JavaScriptCore
+import WebKit
+
+struct Trouble: Error, CustomStringConvertible {
+    let description: String
+}
+
+@MainActor
+final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    private let prelude: String
+    private let script: String
+    private let folder: URL
+    private let library: URL
+    private let web: WKWebView
+    private let window: NSWindow
+    private var context: JSContext!
+    private var timers: [Int: Timer] = [:]
+    private var lastTimer = 0
+    private var loads = 0
+    private var ended: String?
+    private var whenLoaded: JSValue?
+    private var whenTold: JSValue?
+    private var whenClosed: JSValue?
+
+    init(prelude: String, script: String, folder: URL) throws {
+        self.prelude = prelude
+        self.script = script
+        self.folder = folder
+        library = folder.appending(path: "library")
+        try? FileManager.default.removeItem(at: library)
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let settings = WKWebViewConfiguration()
+        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 430, height: 850), configuration: settings)
+        window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        super.init()
+        window.contentView = web
+        window.orderFrontRegardless()
+        web.navigationDelegate = self
+        settings.userContentController.add(self, name: "completion")
+        settings.userContentController.add(self, name: "log")
+        settings.userContentController.addUserScript(WKUserScript(source: """
+            const log = (text) => webkit.messageHandlers.log.postMessage(text);
+            window.completion = (value) => webkit.messageHandlers.completion.postMessage(value);
+            for (const kind of ['warn', 'error']) console[kind] = (...what) => log(`page ${kind}: ${what.join(' ')}`);
+            addEventListener('error', (event) => log(`PAGE ERROR: ${event.message}`));
+            addEventListener('unhandledrejection', (event) => log(`PAGE ERROR: ${event.reason}`));
+            addEventListener('securitypolicyviolation', (event) => log(`PAGE ERROR: not allowed: ${event.violatedDirective} ${event.blockedURI}`));
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    // MARK: what Scriptable does
+
+    private func run(config: String) {
+        ended = nil
+        whenClosed = nil
+        context = JSContext()
+        context.exceptionHandler = { _, error in print("SCRIPT ERROR: \(error?.toString() ?? "?")") }
+        let native = JSValue(newObjectIn: context)!
+
+        let fetch: @convention(block) (String, [String: String], JSValue) -> Void = { address, headers, done in
+            var request = URLRequest(url: URL(string: address)!, cachePolicy: .reloadIgnoringLocalCacheData)
+            request.allHTTPHeaderFields = headers
+            URLSession.shared.dataTask(with: request) { body, reply, error in
+                DispatchQueue.main.async {
+                    guard let reply = reply as? HTTPURLResponse, let body else {
+                        done.call(withArguments: [error?.localizedDescription ?? "no answer"])
+                        return
+                    }
+                    var fields: [String: String] = [:]
+                    for (name, value) in reply.allHeaderFields { fields["\(name)"] = "\(value)" }
+                    let answer: [String: Any] = [
+                        "statusCode": reply.statusCode, "headers": fields, "body": body.base64EncodedString(),
+                    ]
+                    done.call(withArguments: [NSNull(), answer])
+                }
+            }.resume()
+        }
+        let disk: @convention(block) (String, String, String) -> Any? = { what, path, body in
+            let files = FileManager.default
+            switch what {
+            case "exists": return files.fileExists(atPath: path)
+            case "make": return (try? files.createDirectory(atPath: path, withIntermediateDirectories: false)) != nil
+            case "list": return (try? files.contentsOfDirectory(atPath: path)) ?? []
+            case "read": return files.contents(atPath: path)?.base64EncodedString()
+            case "write": return files.createFile(atPath: path, contents: Data(base64Encoded: body))
+            default: return (try? files.removeItem(atPath: path)) != nil
+            }
+        }
+        let encode: @convention(block) (String) -> String = { Data($0.utf8).base64EncodedString() }
+        let decode: @convention(block) (String) -> String = { String(decoding: Data(base64Encoded: $0) ?? Data(), as: UTF8.self) }
+        let log: @convention(block) (String) -> Void = { print("  \($0)") }
+        let load: @convention(block) (String, String, JSValue) -> Void = { [unowned self] html, base, done in
+            whenLoaded = done
+            web.loadHTMLString(html, baseURL: URL(string: base))
+        }
+        let evaluate: @convention(block) (String, Bool, JSValue) -> Void = { [unowned self] code, waits, done in
+            if waits { whenTold = done }
+            web.evaluateJavaScript(code) { value, error in
+                if let error {
+                    done.call(withArguments: [error.localizedDescription])
+                } else if !waits {
+                    done.call(withArguments: [NSNull(), value ?? NSNull()])
+                }
+            }
+        }
+        let present: @convention(block) (JSValue) -> Void = { [unowned self] done in whenClosed = done }
+        let schedule: @convention(block) (Double, JSValue) -> Int = { [unowned self] ms, then in
+            lastTimer += 1
+            let id = lastTimer
+            timers[id] = Timer.scheduledTimer(withTimeInterval: ms / 1000, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    self.timers[id] = nil
+                    then.call(withArguments: [])
+                }
+            }
+            return id
+        }
+        let cancel: @convention(block) (Int) -> Void = { [unowned self] id in timers.removeValue(forKey: id)?.invalidate() }
+
+        let offered: [(String, Any)] = [
+            ("fetch", fetch), ("disk", disk), ("encode", encode), ("decode", decode), ("log", log), ("load", load),
+            ("evaluate", evaluate), ("present", present), ("schedule", schedule), ("cancel", cancel),
+            ("library", library.path(percentEncoded: false)),
+        ]
+        for (name, what) in offered { native.setObject(what, forKeyedSubscript: name as NSString) }
+        context.setObject(native, forKeyedSubscript: "native" as NSString)
+        let finish: @convention(block) (String) -> Void = { [unowned self] how in ended = how }
+        context.setObject(finish, forKeyedSubscript: "finish" as NSString)
+
+        context.evaluateScript(prelude)
+        context.evaluateScript("""
+            const config = \(config);
+            (async () => {
+            \(script)
+            })().then(() => finish('completed'), (error) => finish(`failed: ${error}`));
+            """)
+    }
+
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        loads += 1
+        whenLoaded?.call(withArguments: [])
+        whenLoaded = nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        print("  the page's process has ended")
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "completion" else { return print("  \(message.body)") }
+        let done = whenTold
+        whenTold = nil
+        done?.call(withArguments: [NSNull(), message.body])
+    }
+
+    // MARK: what a person does
+
+    private func page(_ code: String) async throws -> Any? {
+        try await web.callAsyncJavaScript(code, arguments: [:], in: nil, contentWorld: .page)
+    }
+
+    private func until(_ what: String, seconds: Double = 60, _ test: () async throws -> Bool) async throws {
+        let started = Date()
+        while !((try? await test()) ?? false) {
+            if let ended, ended != "completed" { throw Trouble(description: "\(what): the script \(ended)") }
+            if Date().timeIntervalSince(started) > seconds {
+                let notice = try? await page("return document.getElementById('notice')?.textContent")
+                throw Trouble(description: "\(what): not within \(seconds) s; notice: \(String(describing: notice ?? nil))")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        print("\(what): \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+    }
+
+    private func live() async throws -> Bool {
+        try await page("return document.getElementById('notice').hidden") as? Bool == true
+    }
+
+    private func picture(_ name: String) async throws {
+        let image = try await web.takeSnapshot(configuration: nil)
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        try png.write(to: folder.appending(path: "\(name).png"))
+    }
+
+    func check() async throws {
+        run(config: "{ runsInWidget: true }")
+        try await until("the widget has looked") { self.ended == "completed" }
+
+        run(config: "{ runsInApp: true }")
+        try await until("the app is on screen") { self.whenClosed != nil }
+        let start = Date()
+        try await until("first start") { try await self.live() }
+        try await Task.sleep(for: .seconds(4))
+        try await picture("map")
+
+        _ = try await page("document.querySelector('.maplibregl-ctrl-geolocate').click()")
+        try await until("the location dot", seconds: 15) {
+            try await self.page("return !!document.querySelector('.maplibregl-user-location-dot')") as? Bool == true
+        }
+        try await Task.sleep(for: .seconds(2))
+        try await picture("here")
+
+        for view in ["lines", "about"] {
+            _ = try await page("document.querySelector('[data-view=\(view)]').click()")
+            try await Task.sleep(for: .milliseconds(300))
+            try await picture(view)
+        }
+        print("lines listed:", try await page("return document.querySelectorAll('#line-list li').length") ?? "none")
+        print("about says:", try await page("return document.getElementById('seen').innerText") ?? "nothing")
+        _ = try await page("document.querySelector('#about-view a').click()")
+
+        let refused = try await page("""
+            try {
+              await fetch('https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css', { integrity: 'sha384-' + btoa('x'.repeat(48)) });
+              return 'NO, it was accepted';
+            } catch { return 'yes'; }
+            """)
+        print("a file with the wrong fingerprint is refused:", refused ?? "?")
+
+        // What iOS does to pages in the background when memory is short.
+        try await Task.sleep(for: .seconds(max(0, 21 - Date().timeIntervalSince(start))))
+        let before = loads
+        web.perform(NSSelectorFromString("_killWebContentProcess"))
+        try await until("the page is back after its process was ended", seconds: 40) {
+            guard self.loads > before else { return false }
+            return try await self.live()
+        }
+        whenClosed?.call(withArguments: [])
+        try await until("closed") { self.ended == "completed" }
+        print("kept:", try FileManager.default.contentsOfDirectory(atPath: library.appending(path: "torino-transit").path(percentEncoded: false)))
+    }
+}
+
+setvbuf(stdout, nil, _IONBF, 0)
+let words = CommandLine.arguments
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+Task { @MainActor in
+    do {
+        let stand = try StandIn(
+            prelude: String(contentsOfFile: words[1], encoding: .utf8), script: String(contentsOfFile: words[2], encoding: .utf8),
+            folder: URL(filePath: words[3]))
+        try await stand.check()
+        exit(0)
+    } catch {
+        print("FAILED: \(error)")
+        exit(1)
+    }
+}
+app.run()

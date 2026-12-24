@@ -1,6 +1,7 @@
 // Starts the app: looks at the city while it is on screen, and wires up the tabs, sheets and vehicle card.
 
 import './location.js';
+import { addressOf } from './address.js';
 import { Engine } from './core/engine.js';
 import { files } from './files.js';
 import { apart, byLine, clock, dayTime, delayText, el, modeName, number, onDay, span } from './format.js';
@@ -30,25 +31,32 @@ async function get(address, options) {
   return reply;
 }
 
-function convert(version) {
-  const worker = new Worker(new URL('core/convert-worker.js', import.meta.url), { type: 'module' });
+/** Downloads GTT's timetable and gives its stored form as text. */
+async function convert(version) {
+  renderNotice();
+  const zip = await (await get('gtt/timetable', { signal: AbortSignal.timeout(300_000) })).arrayBuffer();
+  const worker = new Worker(addressOf('core/convert-worker.js'), { type: 'module' });
   const done = new Promise((resolve, reject) => {
     worker.onmessage = ({ data }) => (data.text ? resolve(data.text) : reject(new Error(data.error)));
     worker.onerror = (event) => reject(new Error(event.message ?? 'the converter did not start'));
   });
-  worker.postMessage({ address: new URL('gtt/timetable', document.baseURI).href, version });
+  worker.postMessage({ zip, version }, [zip]);
   return done.finally(() => worker.terminate());
 }
 
 const engine = new Engine({ get, files, convert });
-const ready = engine.start();
+let started = null;
+const start = () => (started ??= engine.start().catch((error) => {
+  started = null; // the next look tries again
+  throw error;
+}));
 
 let looking = null;
 const refresh = () => (looking ??= look().finally(() => (looking = null)));
 
 async function look() {
   try {
-    await ready;
+    await start();
     await engine.catchUp();
     state.live = await engine.look();
     state.online = true;
@@ -88,7 +96,8 @@ function renderNotice() {
   const { live, expires } = state;
   const now = Date.now() / 1000;
   let text = '';
-  if (!state.online) text = live ? `No connection. Showing ${clock(live.at)}.` : "Can't reach GTT. Check the phone's connection.";
+  if (!live && engine.updating) text = "Getting GTT's timetable, about 30 MB. Only the first start takes this long.";
+  else if (!state.online) text = live ? `No connection. Showing ${clock(live.at)}.` : "Can't reach GTT. Check the phone's connection.";
   else if (!live) text = 'Starting up…';
   else if (now - live.at > OLD_AFTER) text = `GTT's live feed has stopped. Showing ${clock(live.at)}.`;
   else if (!live.vehicles.length) text = 'No buses or trams are reporting right now.';

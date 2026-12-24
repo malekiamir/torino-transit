@@ -47,6 +47,7 @@ async function engine({ files = memory(), ...answers } = {}) {
   const get = async (address, { method = 'GET' } = {}) => {
     asked.push(`${method} ${address}`);
     if (gtt.offline) throw new Error('offline');
+    if (gtt.bare && address === 'timetable.json') throw new Error('404');
     const body = {
       'timetable.json': () => JSON.stringify(stored()),
       'gtt/vehicle_position': () => positionsFeed(TEN + 150, gtt.fixes),
@@ -61,7 +62,7 @@ async function engine({ files = memory(), ...answers } = {}) {
     return JSON.stringify({ ...gtt.timetable, version });
   };
   const made = new Engine({ get, files, convert });
-  await made.start();
+  if (!gtt.offline) await made.start();
   return { engine: made, gtt, asked, files };
 }
 const settled = async (e) => { while (e.updating) await new Promise((go) => setImmediate(go)); };
@@ -129,6 +130,22 @@ test('falls back to the built-in timetable when the saved one is damaged', async
   const { engine: e, asked } = await engine({ files: memory({ 'timetable.json': '{"version": "v0", "routes": [' }) });
   assert.equal(e.timetable.version, 'v1');
   assert.ok(asked.includes('GET timetable.json'));
+});
+
+test('gets the timetable from GTT when none is built in, and keeps it', async () => {
+  const { engine: e, asked, files } = await engine({ bare: true });
+  assert.deepEqual(asked, ['GET timetable.json', 'HEAD gtt/timetable', 'convert v1']);
+  assert.equal((await e.look()).vehicles[0].to, 'Est');
+  assert.equal(JSON.parse(files.kept.get('timetable.json')).version, 'v1');
+});
+
+test('a first start without a connection can be made again', async () => {
+  const { engine: e, gtt } = await engine({ bare: true, offline: true });
+  await assert.rejects(e.start(), /offline/);
+  assert.equal(e.updating, false);
+  gtt.offline = false;
+  await e.start();
+  assert.equal(e.timetable.version, 'v1');
 });
 
 test('a look without a connection fails and leaves everything as it was', async () => {
