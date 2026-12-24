@@ -24,8 +24,8 @@ script.
 
 Add a Scriptable widget to the Home Screen, hold it, choose **Edit Widget** and pick **Torino Transit** as the script.
 
-The widget shows the share of vehicles that ran on time, and a tap on it opens the app. Each time iOS refreshes it, the phone also takes a look at the
-city, so the figures cover hours in which the app is closed.
+The widget shows the share of vehicles that ran on time, and a tap on it opens the app. Each time iOS refreshes it, the
+phone also takes a look at the city, so the figures cover hours in which the app is closed.
 
 ## Make the file
 
