@@ -54,6 +54,15 @@ test('rows that are cut in two while unpacking come out whole', async () => {
   assert.ok(read.every(([name], n) => name === `Stop Number ${n}`));
 });
 
+test('leaves out calls of unknown trips, at unknown stops or without a time', async () => {
+  const calls = ['T9,08:00:00,7,1', 'T2,8:00:00,7,1', 'T2,08:01:00,99,2', 'T2,,8,3', 'T2,08:02:05,9,4'];
+  const file = `trip_id,arrival_time,stop_id,stop_sequence\n${calls.join('\n')}\n`;
+  const timetable = new Timetable(await convert(zip({ ...FILES, 'stop_times.txt': file }), 'v1'));
+  const { times, stops } = timetable.trip('T2');
+  assert.deepEqual([times, stops.map((stop) => stop.name)], [[28800, 28925], ['Porta "Nuova"', "P.za d'Armi Cap"]]);
+  assert.equal(timetable.has('T1'), false);
+});
+
 test('says what is wrong with a broken timetable', async () => {
   const { 'trips.txt': _, ...withoutTrips } = FILES;
   await assert.rejects(convert(zip(withoutTrips), 'v1'), /no trips.txt/);

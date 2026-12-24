@@ -15,8 +15,15 @@ const GTT = {
   trip_update: `${FEEDS}/trip_update.aspx`,
   timetable: 'https://www.gtt.to.it/open_data/gtt_gtfs.zip',
 };
+const GOING = 'gtt/vehicle_position'; // once the page asks for this, it has its timetable and works
 const MOST_LOOKS = 300; // how many a widget leaves for the app to go through: about a week's worth
 const PIECE = 2 ** 21; // characters of base64 given to the page at a time; each four stand for three bytes
+const STOPPED = `<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>:root { color-scheme: light dark; } body { font: 17px/1.5 system-ui; margin: 20vh 2rem; }</style>
+<h2>Torino Transit had to stop</h2>
+<p>The iPhone ended it twice in a row, usually because it ran short of memory. Close this page and a few other apps, then
+start it again.</p>`;
 
 const disk = FileManager.local();
 const folder = disk.joinPath(disk.libraryDirectory(), 'torino-transit');
@@ -63,11 +70,13 @@ async function answer({ address, method, body }) {
 
 // --- the app ---
 
+const LATE = new Error('the page does not answer');
+
 /** Waits for a promise, but not for more than `ms`. */
 function within(ms, promise) {
   let timer;
   const late = new Promise((_, reject) => {
-    timer = Timer.schedule(ms, false, () => reject(new Error('the page does not answer')));
+    timer = Timer.schedule(ms, false, () => reject(LATE));
   });
   return Promise.race([promise, late]).finally(() => timer.invalidate());
 }
@@ -80,19 +89,15 @@ async function show() {
     Safari.open(url);
     return false;
   };
-  let loaded = 0;
-  const load = async () => {
-    if (Date.now() - loaded < 20_000) throw new Error('The page keeps stopping.');
-    await web.loadHTML(PAGE, HOME);
-    loaded = Date.now();
-  };
-  await load();
+  await web.loadHTML(PAGE, HOME);
   let closed = false;
   const closing = web.present(true).then(() => (closed = true));
 
   const news = []; // answers on their way to the page, as code that delivers them
   let busy = 0;
-  let misses = 0;
+  let listening = null; // what the page will say next
+  let misses = 0; // how often in a row it was late
+  let failures = 0; // how often in a row it was ended before it got to the live positions
   const grant = async ({ id, ...wish }) => {
     busy++;
     const { status, data, version = '' } = await answer(wish).catch((error) => (console.warn(`${wish.address}: ${error}`), { status: 502 }));
@@ -103,22 +108,31 @@ async function show() {
   };
 
   while (!closed) {
-    const patience = news.length > 1 ? 0 : busy ? 50 : 10_000;
+    const patience = news.length > 1 ? 0 : busy ? 50 : 4000;
+    listening ??= web.evaluateJavaScript(`${news.shift() ?? ''} scriptable.next(completion, ${patience}); 0`, true);
     try {
-      const listen = web.evaluateJavaScript(`${news.shift() ?? ''} scriptable.next(completion, ${patience}); 0`, true);
-      const wishes = await within(patience + 5000, Promise.race([listen, closing]));
+      const wishes = await within(patience + 3000, Promise.race([listening, closing]));
       if (closed) break;
+      listening = null;
       misses = 0;
       for (const wish of JSON.parse(wishes)) {
+        if (wish.address === GOING) failures = 0;
         const granted = grant(wish);
         if (wish.address.startsWith('saved/')) await granted; // files take no time, so the answer can go right away
       }
-    } catch {
-      // The page may just have slept along with the phone. But iOS also ends pages in the background to save memory.
+    } catch (error) {
+      if (error !== LATE || misses) listening = null; // the first time, the answer may still come
+      // The page may just have slept along with the phone. But iOS also ends pages to save memory, and they turn white.
       const page = await within(5000, web.evaluateJavaScript('typeof scriptable')).catch(() => 'gone');
       if (closed || (page === 'object' && ++misses < 5)) continue;
+      if (++failures === 2) { // a third try would only download the timetable again
+        console.error('iOS ended the page twice.');
+        await web.loadHTML(STOPPED);
+        return closing;
+      }
       misses = news.length = 0;
-      await load();
+      listening = null;
+      await web.loadHTML(PAGE, HOME);
     }
   }
 }

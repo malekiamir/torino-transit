@@ -36,7 +36,10 @@ export class Timetable {
   }
 }
 
-/** Boils GTT's zip down to the form that is stored. */
+/**
+ * Boils GTT's zip down to the form that is stored. It goes through the files bit by bit and keeps little, because iOS ends
+ * a page that takes too much memory.
+ */
 export async function convert(zip, version) {
   const files = listFiles(zip);
   const table = (name, columns, visit) => eachRow(unzip(zip, files, name), columns, visit);
@@ -61,28 +64,32 @@ export async function convert(zip, version) {
     trips[cell(0)] = [routeAt.get(cell(1)), Number(cell(2)), headings.number(tidy(cell(3)))];
   });
 
-  // The calls are not grouped by trip, so collect them all first.
-  const calls = { trip: [], stop: [], order: [], time: [] };
-  await table('stop_times.txt', ['trip_id', 'stop_id', 'stop_sequence', 'arrival_time'], (cell) => {
-    if (!cell(3)) return;
-    calls.trip.push(tripAt.get(cell(0)));
-    calls.stop.push(stopAt.get(cell(1)));
-    calls.order.push(Number(cell(2)));
-    calls.time.push(seconds(cell(3)));
+  // The 2.7 million calls are not grouped by trip, so collect them all first.
+  const calls = { trip: new WholeNumbers(), stop: new WholeNumbers(), order: new WholeNumbers(), time: new WholeNumbers() };
+  await table('stop_times.txt', ['trip_id', 'stop_id', 'stop_sequence', 'arrival_time'], (cell, number) => {
+    const trip = tripAt.get(cell(0));
+    const stop = stopAt.get(cell(1));
+    const time = number(3);
+    if (trip === undefined || stop === undefined || Number.isNaN(time)) return; // of no use
+    calls.trip.push(trip);
+    calls.stop.push(stop);
+    calls.order.push(number(2));
+    calls.time.push(time);
   });
+  const [tripOf, stopOf, orderOf, timeOf] = Object.values(calls).map((list) => list.all());
   const patterns = new Numbered();
   const times = new Numbered();
-  const grouped = groupBy(calls.trip, tripAt.size);
+  const grouped = groupBy(tripOf, tripAt.size);
   for (const [id, n] of tripAt) {
-    const rows = grouped(n).sort((a, b) => calls.order[a] - calls.order[b]);
+    const rows = grouped(n).sort((a, b) => orderOf[a] - orderOf[b]);
     if (rows.length < 2) {
       delete trips[id];
       continue;
     }
-    const start = calls.time[rows[0]];
+    const start = timeOf[rows[0]];
     trips[id].push(
-      patterns.number(Array.from(rows, (row) => calls.stop[row]).join()),
-      times.number(Array.from(rows, (row) => calls.time[row] - start).join()),
+      patterns.number(Array.from(rows, (row) => stopOf[row]).join()),
+      times.number(Array.from(rows, (row) => timeOf[row] - start).join()),
       start,
     );
   }
@@ -102,6 +109,23 @@ class Numbered {
   }
 }
 
+/** A growing list of whole numbers that takes 4 bytes for each. In an ordinary list millions of them take several times that. */
+class WholeNumbers {
+  #kept = new Int32Array(2 ** 16);
+  #count = 0;
+  push(value) {
+    if (this.#count === this.#kept.length) {
+      const larger = new Int32Array(2 * this.#count);
+      larger.set(this.#kept);
+      this.#kept = larger;
+    }
+    this.#kept[this.#count++] = value;
+  }
+  all() {
+    return this.#kept.subarray(0, this.#count);
+  }
+}
+
 /** Returns a function giving the positions at which each group number occurs. */
 function groupBy(groups, count) {
   const starts = new Uint32Array(count + 1);
@@ -113,12 +137,9 @@ function groupBy(groups, count) {
   return (group) => rows.subarray(starts[group], starts[group + 1]);
 }
 
-const seconds = (time) => {
-  const [h, m, s] = time.split(':');
-  return h * 3600 + m * 60 + Number(s);
-};
-
 // --- zip and csv ---
+
+const PIECE = 2 ** 15; // packed bytes to unpack at a time; they become about 200 KB
 
 /** The zip's table of contents: name -> { start, size } of the packed bytes. */
 function listFiles(zip) {
@@ -141,11 +162,22 @@ function listFiles(zip) {
 function unzip(zip, files, name) {
   const file = files.get(name);
   if (!file) throw new Error(`the timetable has no ${name}`);
-  const stream = new Blob([zip.subarray(file.start, file.start + file.size)]).stream();
-  return file.packed ? stream.pipeThrough(new DecompressionStream('deflate-raw')) : stream;
+  let at = file.start;
+  const end = file.start + file.size;
+  const pieces = new ReadableStream({
+    pull(line) {
+      if (at >= end) return line.close();
+      line.enqueue(zip.subarray(at, Math.min(at + PIECE, end)));
+      at += PIECE;
+    },
+  }, { highWaterMark: 0 }); // unpacks only what is about to be read
+  return file.packed ? pieces.pipeThrough(new DecompressionStream('deflate-raw')) : pieces;
 }
 
-/** Calls visit(cell) for every row, where cell(n) is the text in the n-th of the wanted columns. */
+/**
+ * Calls visit(cell, number) for every row. cell(n) is the text in the n-th of the wanted columns. number(n) reads a whole
+ * number there without making a text first, or a time as seconds; NaN if there is nothing.
+ */
 async function eachRow(stream, columns, visit) {
   const decoder = new TextDecoder();
   const from = [];
@@ -179,6 +211,20 @@ async function eachRow(stream, columns, visit) {
     const value = decoder.decode(bytes.subarray(from[column], to[column]));
     return value.includes('""') ? value.replaceAll('""', '"') : value;
   };
+  const number = (n) => {
+    let before = 0; // what came ahead of the last colon
+    let value = NaN;
+    for (let at = from[wanted[n]]; at < to[wanted[n]]; at++) {
+      const digit = bytes[at] - 48;
+      if (digit >= 0 && digit <= 9) {
+        value = (value || 0) * 10 + digit;
+      } else if (bytes[at] === 58) {
+        before = (before + value) * 60;
+        value = 0;
+      }
+    }
+    return before + value;
+  };
 
   const reader = stream.getReader();
   for (let done = false; !done; ) {
@@ -192,7 +238,7 @@ async function eachRow(stream, columns, visit) {
     let at = 0;
     for (let next; at < bytes.length && (next = scan(at)) >= 0; at = next) {
       if (wanted) {
-        if (from.length > 1) visit(cell);
+        if (from.length > 1) visit(cell, number);
       } else {
         const names = from.map((start, n) => decoder.decode(bytes.subarray(start, to[n])));
         wanted = columns.map((name) => names.indexOf(name));

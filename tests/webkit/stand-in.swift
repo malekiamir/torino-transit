@@ -23,6 +23,8 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private var context: JSContext!
     private var timers: [Int: Timer] = [:]
     private var lastTimer = 0
+    private var pieces = 0
+    private var most: UInt64 = 0 // of the page's memory, since the last stage()
     private var loads = 0
     private var ended: String?
     private var whenLoaded: JSValue?
@@ -71,6 +73,7 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                         done.call(withArguments: [error?.localizedDescription ?? "no answer"])
                         return
                     }
+                    if address.hasSuffix(".zip"), body.count > 1 { self.stage("the download has arrived") }
                     var fields: [String: String] = [:]
                     for (name, value) in reply.allHeaderFields { fields["\(name)"] = "\(value)" }
                     let answer: [String: Any] = [
@@ -87,7 +90,9 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             case "make": return (try? files.createDirectory(atPath: path, withIntermediateDirectories: false)) != nil
             case "list": return (try? files.contentsOfDirectory(atPath: path)) ?? []
             case "read": return files.contents(atPath: path)?.base64EncodedString()
-            case "write": return files.createFile(atPath: path, contents: Data(base64Encoded: body))
+            case "write":
+                if path.hasSuffix("timetable.json") { self.stage("the timetable is converted") }
+                return files.createFile(atPath: path, contents: Data(base64Encoded: body))
             default: return (try? files.removeItem(atPath: path)) != nil
             }
         }
@@ -100,6 +105,12 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
         let evaluate: @convention(block) (String, Bool, JSValue) -> Void = { [unowned self] code, waits, done in
             if waits { whenTold = done }
+            if code.utf8.count > 1_000_000 {
+                pieces += 1
+            } else if pieces > 0 {
+                stage("the page has the download, in \(pieces) pieces")
+                pieces = 0
+            }
             web.evaluateJavaScript(code) { value, error in
                 if let error {
                     done.call(withArguments: [error.localizedDescription])
@@ -181,14 +192,20 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         print("\(what): \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }
 
-    /// The most memory the page has taken so far. iOS ends pages that take too much.
-    private func mostMemory() -> String {
-        guard let page = web.value(forKey: "_webProcessIdentifier") as? Int32 else { return "unknown" }
+    /// The memory the page takes now, and the most it has ever taken. iOS ends pages that take too much.
+    private func memory() -> (now: UInt64, ever: UInt64) {
+        guard let page = web.value(forKey: "_webProcessIdentifier") as? Int32 else { return (0, 0) }
         var usage = rusage_info_v4()
         let failed = withUnsafeMutablePointer(to: &usage) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(page, RUSAGE_INFO_V4, $0) }
         }
-        return failed == 0 ? "\(usage.ri_lifetime_max_phys_footprint / 1_000_000) MB" : "unknown"
+        return failed == 0 ? (usage.ri_phys_footprint, usage.ri_lifetime_max_phys_footprint) : (0, 0)
+    }
+
+    private func stage(_ what: String) {
+        let now = memory().now
+        print("  \(what): the page takes \(now / 1_000_000) MB, and took up to \(max(most, now) / 1_000_000) MB on the way")
+        most = 0
     }
 
     private func live() async throws -> Bool {
@@ -211,8 +228,17 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let start = Date()
         try await Task.sleep(for: .milliseconds(700))
         try await picture("start")
+        let watch = Task {
+            while !Task.isCancelled {
+                most = max(most, memory().now)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
         try await until("first start") { try await self.live() }
-        print("the most memory it took:", mostMemory())
+        watch.cancel()
+        stage("the first start is done")
+        let limit: UInt64 = 700 // MB; iPhones are said to end a page at about 1500
+        guard memory().ever / 1_000_000 < limit else { throw Trouble(description: "the page took \(memory().ever / 1_000_000) MB") }
         try await Task.sleep(for: .seconds(4))
         try await picture("map")
 

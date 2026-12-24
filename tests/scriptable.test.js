@@ -15,35 +15,38 @@ class Data {
   toBase64String() { return this.bytes.toString('base64'); }
 }
 
-// The bridge asks for the position again after five seconds; no test has to wait for that.
-const patient = (then, ms) => (ms < 1000 ? setTimeout(then, ms) : setTimeout(then, ms).unref());
+// Here a second takes 10 ms, for the page as well as for the script.
+const quick = (then, ms) => setTimeout(then, ms / 100);
 
 /**
  * Runs the script in a pretend Scriptable until `page` is through. `page` plays the app's code on the web page, `gtt` says
  * what GTT answers, by the end of the address, and `files` is what the phone keeps.
  */
 async function scriptable({ page = async () => {}, gtt = {}, files = new Map(), config = {}, location }) {
-  const seen = { files, asked: [], opened: [], loads: 0, atOnce: 0, widget: null, completed: false };
+  const seen = { files, asked: [], opened: [], loads: 0, atOnce: 0, late: 0, widget: null, completed: false };
   let window, close;
   class WebView {
     async loadHTML(html, address) {
-      assert.deepEqual([html, new URL(address).protocol], ['the page', 'https:']);
+      if (html !== 'the page') return seen.explained(html); // the script has given up on it
+      assert.equal(new URL(address).protocol, 'https:');
       window = { fetch: async (address) => `network ${address}`, view: this };
       this.gone = this.asleep = false;
-      new Function('window', 'setTimeout', BRIDGE)(window, patient);
+      new Function('window', 'setTimeout', BRIDGE)(window, quick);
+      seen.atOnce = seen.late = 0;
       if (++seen.loads > 1) return void seen.again?.(window);
       seen.page = new Promise((resolve, reject) => setImmediate(() => page(window, seen).then(resolve, reject)));
     }
     evaluateJavaScript(code, useCallback) {
       if (!useCallback) {
-        seen.atOnce = 0; // the script has given up on the one before
+        seen.late = 1;
         return Promise.resolve(this.gone ? 'undefined' : new Function('scriptable', `return ${code}`)(window.scriptable));
       }
-      assert.equal(++seen.atOnce, 1, 'one evaluation at a time');
+      assert.ok(++seen.atOnce <= 1 + seen.late, 'one evaluation at a time, apart from one that is late');
+      const load = seen.loads;
       return new Promise((resolve) => {
         const completion = (value) => this.gone || this.asleep || resolve(value);
         new Function('window', 'scriptable', 'completion', code)(window, window.scriptable, completion);
-      }).finally(() => seen.atOnce--);
+      }).finally(() => (load === seen.loads && seen.atOnce--));
     }
     present(full) {
       assert.equal(full, true);
@@ -77,13 +80,12 @@ async function scriptable({ page = async () => {}, gtt = {}, files = new Map(), 
   const Color = class { static dynamic = () => new Color(); };
   const Font = new Proxy({}, { get: () => () => ({}) });
   const globals = {
-    // Waits of seconds take milliseconds here.
-    Timer: { schedule: (ms, _, then) => ({ timer: setTimeout(then, ms / 100), invalidate() { clearTimeout(this.timer); } }) },
+    Timer: { schedule: (ms, _, then) => ({ timer: quick(then, ms), invalidate() { clearTimeout(this.timer); } }) },
     Data, WebView, Request, ListWidget, Color, Font, FileManager: { local: () => disk },
     Location: { current: async () => location() }, Safari: { open: (url) => seen.opened.push(url) },
     URLScheme: { forRunningScript: () => 'scriptable:///run/Torino%20Transit' }, config,
     Script: { setWidget: (widget) => (seen.widget = widget), complete: () => (seen.completed = true) },
-    console: { warn: (text) => (seen.warnings ??= []).push(text) },
+    console: { warn: (text) => (seen.warnings ??= []).push(text), error: (text) => (seen.warnings ??= []).push(text) },
   };
   const script = new AsyncFunction(...Object.keys(globals), SCRIPT)(...Object.values(globals));
   await Promise.race([script, new Promise((resolve) => setImmediate(resolve))]);
@@ -195,27 +197,54 @@ test('links open in Safari instead of replacing the app', async () => {
   assert.deepEqual(opened, ['https://www.gtt.to.it/']);
 });
 
-test('loads the page again when iOS has ended it, but not over and over', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+test('loads the page again when iOS has ended it, and explains itself when that happens at once again', async () => {
+  const end = ({ view }) => (view.gone = true);
   const { loads } = await scriptable({
-    page: ({ view }, seen) => new Promise((resolve, reject) => {
+    page: (page, seen) => new Promise((resolve, reject) => {
       seen.again = ({ fetch }) => fetch('saved/').then((reply) => (assert.ok(reply.ok), resolve())).catch(reject);
-      view.gone = true;
-      t.mock.timers.setTime(1_800_000_060_000);
+      end(page);
     }),
   });
   assert.equal(loads, 2);
-  await assert.rejects(scriptable({
-    page: ({ view }) => new Promise(() => (view.gone = true)),
-  }), /The page keeps stopping/);
+
+  let explanation;
+  const { loads: tries, completed } = await scriptable({
+    page: (page, seen) => new Promise((resolve) => {
+      seen.explained = (html) => resolve(explanation = html);
+      seen.again = end;
+      end(page);
+    }),
+  });
+  assert.deepEqual([tries, completed], [2, true]); // every try may cost a download of 29 MB
+  assert.match(explanation, /had to stop/);
+});
+
+test('a page that works may be ended any number of times', async () => {
+  const { loads } = await scriptable({
+    gtt: feeds,
+    page: (page, seen) => new Promise((resolve, reject) => {
+      seen.explained = () => reject(new Error('gave up'));
+      seen.again = async ({ fetch, view }) => {
+        await fetch('gtt/vehicle_position');
+        if (seen.loads === 5) resolve();
+        view.gone = true;
+      };
+      seen.again(page);
+    }),
+  });
+  assert.equal(loads, 5);
 });
 
 test('gives up on a page that is there but refuses to listen, instead of asking forever', async () => {
-  await assert.rejects(scriptable({
-    page: ({ scriptable: line }) => new Promise(() => {
-      line.next = () => { throw new Error('no'); };
+  const refuse = ({ scriptable: line }) => (line.next = () => { throw new Error('no'); });
+  const { loads } = await scriptable({
+    page: (page, seen) => new Promise((resolve) => {
+      seen.explained = resolve;
+      seen.again = refuse;
+      refuse(page);
     }),
-  }), /The page keeps stopping/);
+  });
+  assert.equal(loads, 2);
 });
 
 test('a page that only slept along with the phone carries on where it was', async () => {
