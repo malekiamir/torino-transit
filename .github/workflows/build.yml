@@ -28,7 +28,7 @@ jobs:
   trial:
     if: inputs.trial
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 8 # the simulator sometimes hangs there, and every minute costs
     steps:
       - uses: actions/checkout@v7
       - run: node make-timetable.mjs
