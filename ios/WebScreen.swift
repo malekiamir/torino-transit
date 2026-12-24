@@ -15,8 +15,8 @@ struct WebScreen: UIViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: settings)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
-        view.isOpaque = false // no white flash before the page is there
-        view.backgroundColor = .systemBackground
+        view.isOpaque = false // lets the spinner behind it show until the page is there
+        view.backgroundColor = .clear
         view.scrollView.isScrollEnabled = false // the page scrolls its own parts
         view.scrollView.contentInsetAdjustmentBehavior = .never // and minds the notch itself
         view.load(URLRequest(url: Pages.start))

@@ -1,5 +1,7 @@
 #!/bin/bash
 # Uses the app in the iPhone simulator on a Mac, and keeps pictures of it. Give it the built app and an output folder.
+# GitHub's Macs are virtual, and their graphics driver crashes when the map draws. So there the pictures stay white or
+# lack the map, and only the written results count.
 set -euo pipefail
 app=$1 id=app.torinotransit
 mkdir -p "$2"
@@ -34,14 +36,14 @@ try timetable '[0-9]{5} trips' "const from = Date.now(); const worker = new Work
   worker.postMessage({ address: new URL('gtt/timetable', document.baseURI).href, version: 'trial' });
   const { text, error } = await new Promise((done) => { worker.onmessage = (event) => done(event.data); worker.onerror = (event) => done({ error: event.message }); });
   return error ?? \`\${Object.keys(JSON.parse(text).trips).length} trips converted in \${Date.now() - from} ms\`;"
-try map 'notice: none, secure: true' "$wait await sleep(8);
+try start 'notice: none, secure: true' "$wait
   return \`live after \${took} ms, notice: \${\$('#notice').textContent || 'none'}, secure: \${isSecureContext}\`;"
 try lines '[0-9]' "$wait \$('[data-view=lines]').click(); await sleep(1);
   return \`\${\$('#lines-note').textContent} \${document.querySelectorAll('#line-list li').length} lines\`;"
 try location 'blue dot: true' "$wait await until(() => \$('.maplibregl-ctrl-geolocate')); \$('.maplibregl-ctrl-geolocate').click(); await sleep(6);
   return \`blue dot: \${!!\$('.maplibregl-user-location-dot')}\`;"
-export SIMCTL_CHILD_LOOK=1 # look once as if in the background, then see whether the next start counts it
-try background 'look-.*vehicle_position' "$wait return await saved();"
+export SIMCTL_CHILD_LOOK=1 # look once as if in the background, then see whether the next start has counted it
+try background 'look-.*vehicle_position' "return (await (await fetch('saved/')).json()).join(', ');"
 unset SIMCTL_CHILD_LOOK
 try about 'files: seen-[0-9-]*.json$' "$wait \$('[data-view=about]').click(); await sleep(1);
   return \`\${\$('#seen').innerText.replaceAll('\\n', ' ')} files: \${await saved()}\`;"

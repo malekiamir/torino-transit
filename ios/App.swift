@@ -8,7 +8,11 @@ struct TorinoTransitApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WebScreen().ignoresSafeArea()
+            ZStack {
+                ProgressView() // seen until the page is drawn over it
+                WebScreen()
+            }
+            .ignoresSafeArea()
         }
         .onChange(of: phase) {
             if phase == .background { BackgroundLook.schedule() }

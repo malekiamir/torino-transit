@@ -1,5 +1,10 @@
 name: Build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      trial:
+        description: Also try it in the simulator (6 minutes)
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -21,6 +26,7 @@ jobs:
           name: TorinoTransit
           path: TorinoTransit.ipa
   trial:
+    if: inputs.trial
     runs-on: macos-26
     timeout-minutes: 15
     steps:

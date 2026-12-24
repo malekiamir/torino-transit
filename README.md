@@ -18,8 +18,11 @@ sign in again.
 
 ## Build it
 
-On GitHub, open **Actions**, choose **Build** and click **Run workflow**. Under the finished run are two downloads:
-`TorinoTransit` holds the app, and `Trial` holds pictures of it in Apple's simulator.
+On GitHub, open **Actions**, choose **Build** and click **Run workflow**. A minute later the finished run offers a
+download called `TorinoTransit`, which holds the app.
+
+Tick the box to have it tried in Apple's simulator too. That takes about 6 minutes more. It cannot show the map: GitHub's
+Macs are virtual, and their graphics driver crashes when the map draws.
 
 GitHub gives a free account $12 of build time a month, and Macs cost $0.062 a minute.
 
