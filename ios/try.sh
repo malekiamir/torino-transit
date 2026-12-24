@@ -13,31 +13,37 @@ xcrun simctl install "$phone" "$app"
 xcrun simctl privacy "$phone" grant location "$id"
 xcrun simctl location "$phone" set 45.0665,7.6785
 
-try() { # name, script to run in the page
+failed=0
+try() { # name, what the result has to contain, script to run in the page
   local log="$out/$1.txt"
-  SIMCTL_CHILD_TRY="$2" xcrun simctl launch --terminate-running-process --stderr="$log" "$phone" "$id" > /dev/null
+  SIMCTL_CHILD_TRY="$3" xcrun simctl launch --terminate-running-process --stderr="$log" "$phone" "$id" > /dev/null
   for _ in $(seq 90); do grep -q ^DONE "$log" 2> /dev/null && break; sleep 1; done
   xcrun simctl io "$phone" screenshot "$out/$1.png" 2> /dev/null
   echo "== $1"; cat "$log"
+  if ! grep -Eq "^DONE .*$2" "$log" || grep -q "^PAGE" "$log"; then echo "FAILED: $1"; failed=1; fi
 }
 
-# Helpers for the scripts below.
+# Helpers for the scripts below. The notice stays up until there is something to show.
 wait='const $ = (s) => document.querySelector(s); const sleep = (s) => new Promise((go) => setTimeout(go, s * 1000));
-const live = async () => { for (let n = 0; n < 60 && !$("#notice").hidden; n++) await sleep(0.5); };'
+const until = async (done) => { for (let n = 0; n < 120 && !done(); n++) await sleep(0.5); };
+const from = Date.now(); await until(() => $("#notice").hidden); const took = Date.now() - from;
+const saved = async () => (await (await fetch("saved/")).json()).join(", ");'
 
-try map "$wait const from = Date.now(); await live(); const took = Date.now() - from; await sleep(8);
-  return \`live after \${took} ms, notice: \${\$('#notice').textContent || 'none'}, secure: \${isSecureContext}\`;"
-try lines "$wait await live(); \$('[data-view=lines]').click(); await sleep(1); return \$('#lines-note').textContent;"
-try location "$wait await live(); \$('.maplibregl-ctrl-geolocate').click(); await sleep(6);
-  return \`blue dot: \${!!\$('.maplibregl-user-location-dot')}\`;"
-try timetable "const from = Date.now(); const worker = new Worker('core/convert-worker.js', { type: 'module' });
+try timetable '[0-9]{5} trips' "const from = Date.now(); const worker = new Worker('core/convert-worker.js', { type: 'module' });
   worker.postMessage({ address: new URL('gtt/timetable', document.baseURI).href, version: 'trial' });
   const { text, error } = await new Promise((done) => { worker.onmessage = (event) => done(event.data); worker.onerror = (event) => done({ error: event.message }); });
   return error ?? \`\${Object.keys(JSON.parse(text).trips).length} trips converted in \${Date.now() - from} ms\`;"
-export SIMCTL_CHILD_LOOK=1 # fetch once as if in the background, then see whether the next start goes through it
-try background "return (await (await fetch('saved/')).json()).join(', ');"
+try map 'notice: none, secure: true' "$wait await sleep(8);
+  return \`live after \${took} ms, notice: \${\$('#notice').textContent || 'none'}, secure: \${isSecureContext}\`;"
+try lines '[0-9]' "$wait \$('[data-view=lines]').click(); await sleep(1);
+  return \`\${\$('#lines-note').textContent} \${document.querySelectorAll('#line-list li').length} lines\`;"
+try location 'blue dot: true' "$wait await until(() => \$('.maplibregl-ctrl-geolocate')); \$('.maplibregl-ctrl-geolocate').click(); await sleep(6);
+  return \`blue dot: \${!!\$('.maplibregl-user-location-dot')}\`;"
+export SIMCTL_CHILD_LOOK=1 # look once as if in the background, then see whether the next start counts it
+try background 'look-.*vehicle_position' "$wait return await saved();"
 unset SIMCTL_CHILD_LOOK
-try about "$wait await live(); \$('[data-view=about]').click(); await sleep(1);
-  return \`\${\$('#seen').innerText} | files: \${(await (await fetch('saved/')).json()).join(', ')}\`;"
+try about 'files: seen-[0-9-]*.json$' "$wait \$('[data-view=about]').click(); await sleep(1);
+  return \`\${\$('#seen').innerText.replaceAll('\\n', ' ')} files: \${await saved()}\`;"
 xcrun simctl ui "$phone" appearance dark
-try dark "$wait await live(); await sleep(6); return 'dark';"
+try dark 'dark' "$wait await sleep(6); return 'dark';"
+exit $failed

@@ -1,7 +1,10 @@
 // The live map: one marker per vehicle, and a thick line joining the ones that are bunched up.
 
-import { AttributionControl, GeolocateControl, LngLatBounds, Map as MapView } from './vendor/maplibre-gl.mjs';
+import { AttributionControl, GeolocateControl, LngLatBounds, Map as MapView, setWorkerUrl } from './vendor/maplibre-gl.mjs';
 import { apart } from './format.js';
+
+// MapLibre finds this file by itself only on pages that start with http, which the app's own do not.
+setWorkerUrl(new URL('vendor/maplibre-gl-worker.mjs', import.meta.url).href);
 
 const STYLES = {
   light: 'https://tiles.openfreemap.org/styles/positron',
