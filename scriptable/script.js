@@ -28,6 +28,7 @@ const saved = (name) => disk.joinPath(folder, name);
 /** Fetches one of GTT's files, or only its version. */
 async function fromGTT(name, { onlyVersion = false } = {}) {
   const request = new Request(GTT[name]);
+  request.timeoutInterval = 15; // seconds without a single byte; iOS gives a widget little time
   request.headers = { 'Cache-Control': 'no-cache', ...(onlyVersion && { Range: 'bytes=0-0' }) };
   const data = await request.load();
   const { statusCode, headers } = request.response;

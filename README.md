@@ -1,30 +1,33 @@
 # Torino Transit for the iPhone
 
 A live map of GTT's buses and trams in Turin that shows how late or early each one really is, and which ones are
-bunched. The app does all the work on the phone. It needs no computer, server or account, and talks only to GTT and to
-OpenFreeMap, which draws the map.
+bunched. The phone does all the work by itself, without a computer, a server or an account.
 
-## Renew it every week
+It talks to GTT, to OpenFreeMap for the map, and once to unpkg.com for the library that draws the map.
 
-Apple stops an app installed with a free Apple Account after 7 days. The app warns you two days ahead.
+The app is a script for [Scriptable](https://apps.apple.com/it/app/scriptable/id1405459188), a free app from the App
+Store. That way no other tool needs your Apple password, and nothing expires.
 
-1. Connect the iPhone to the computer and open iloader.
-2. Choose **Import IPA** and pick `TorinoTransit.ipa`.
+## Put it on an iPhone
 
-Use the same Apple Account every time, and don't delete the app first. Then the figures it has collected stay.
+1. Install Scriptable and open it once.
+2. Get `Torino Transit.scriptable` onto the phone, for example by sending it to yourself, and open it in Scriptable.
+3. Tap **Torino Transit** in Scriptable. The first start takes a little longer, because the phone fetches GTT's
+   timetable (29 MB).
 
-If signing in fails with error -29004, click **Reset Anisette State** under Settings in iloader, restart iloader and
-sign in again.
+The figures it collects are kept apart from the script, so they stay when a newer version replaces it.
 
-## Build it
+## Let it look while it is closed
 
-On GitHub, open **Actions**, choose **Build** and click **Run workflow**. A minute later the finished run offers a
-download called `TorinoTransit`, which holds the app.
+Add a Scriptable widget to the Home Screen, hold it, choose **Edit Widget** and pick **Torino Transit** as the script.
 
-Tick the box to have it tried in Apple's simulator too. That takes about 6 minutes more. It cannot show the map: GitHub's
-Macs are virtual, and their graphics driver crashes when the map draws.
+The widget shows the share of vehicles that ran on time. Each time iOS refreshes it, the phone also takes a look at the
+city, so the figures cover hours in which the app is closed.
 
-GitHub gives a free account $12 of build time a month, and Macs cost $0.062 a minute.
+## Make the file
+
+`node make-scriptable.mjs` writes `build/Torino Transit.scriptable`. It needs [Node.js](https://nodejs.org) and nothing
+else.
 
 ## How delays are worked out
 
@@ -42,30 +45,37 @@ for 92% of the vehicles, and within two minutes for 99%.
 | Late | more than 5 minutes late |
 | Bunched | less than a quarter of the planned gap behind the one in front, and at most 3 minutes |
 
-The timetable is built into the app. When GTT publishes a new one, the phone fetches it by itself (29 MB).
+When GTT publishes a new timetable, the phone fetches it by itself.
 
 ## What it cannot show
 
 - The metro and the suburban lines never appear in GTT's live data, and neither do about a fifth of the city trips.
-- The figures for a line come only from the moments the phone looked: while the app is open, and now and then in the
-  background, when iOS allows it.
+- The figures for a line come only from the moments the phone looked: while the app is open, and whenever iOS refreshes
+  the widget.
 
 ## For developers
 
 ```
-npm test                  # the rules, on made-up trips
-node make-timetable.mjs   # put GTT's current timetable into the app
-node dev.mjs              # try the screens in a browser, at http://localhost:8010
+npm test       # the rules on made-up trips, and the script in a pretend Scriptable
+node dev.mjs   # try the screens in a browser, at http://localhost:8010
 ```
 
 | Folder | Holds |
 |---|---|
 | `web/core/` | reading GTT's data, placing vehicles, bunching, the phone's own record |
 | `web/` | the screens |
-| `ios/` | the app around them: fetches from GTT, keeps files, gives the location, looks in the background |
+| `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, draws the widget |
+| `ios/` | the same job in an app of its own |
 
-`project.yml` describes the Xcode project, which [XcodeGen](https://github.com/yonaskolb/XcodeGen) makes during the
-build. `ios/try.sh` uses the app in the simulator.
+On GitHub, **Actions** offers two workflows. GitHub gives a free account $12 of build time a month, and Macs cost $0.062
+a minute.
+
+- **Try the Scriptable version** uses the finished script on a Mac, with the same browser engine as an iPhone, and saves
+  pictures of the screens. It takes about a minute.
+- **Build** makes the app of its own, `TorinoTransit.ipa`, with [XcodeGen](https://github.com/yonaskolb/XcodeGen) and
+  `project.yml`. It is not in use: installing it takes a paid Apple developer membership, or a tool that signs in with
+  the owner's Apple password and has to renew the app every 7 days. `node make-timetable.mjs` puts GTT's current
+  timetable into it.
 
 ## Credits
 

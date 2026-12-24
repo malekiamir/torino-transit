@@ -1,5 +1,5 @@
 // Runs the app in a browser on a computer: node dev.mjs, then open http://localhost:8010
-// It does what the iPhone shell in ios/ does: serve web/, pass GTT's feeds through, and keep files.
+// It does what scriptable/ and ios/ do on the phone: serve web/, pass GTT's feeds through, and keep files.
 
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
