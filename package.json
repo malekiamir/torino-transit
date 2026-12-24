@@ -1,0 +1,6 @@
+{
+  "name": "torino-transit",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}

@@ -1,0 +1,27 @@
+# The Xcode project, made with XcodeGen: https://github.com/yonaskolb/XcodeGen
+name: TorinoTransit
+targets:
+  TorinoTransit:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.4"
+    sources:
+      - path: ios
+        excludes: ["*.sh"]
+      - path: web
+        type: folder
+        buildPhase: resources
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: TO Transit
+        CFBundleShortVersionString: "1.0"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [look]
+        NSLocationWhenInUseUsageDescription: Shows where you are on the map.
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.torinotransit
+      SWIFT_VERSION: "5.0"
+      TARGETED_DEVICE_FAMILY: "1"

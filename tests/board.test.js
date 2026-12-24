@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Board, isBunched, punctuality } from '../web/core/board.js';
+import { along, fix, LAST, report, TEN, timetable } from './helpers.js';
+
+const board = () => new Board(timetable());
+const look = (b, seconds, fixes, reports) => b.look({ at: TEN + seconds, fixes }, reports);
+
+test('describes a vehicle: line, destination, delay and next stop', () => {
+  const { vehicles } = look(board(), 570, [fix('8001U', TEN + 570, along(2.5))], [report('8001U', 'A')]);
+  const [v] = vehicles;
+  assert.deepEqual([v.id, v.line, v.mode, v.to, v.delay, v.status, v.next], ['8001', '4', 'tram', 'Est', 420, 'late', 'Stop 3']);
+  assert.equal(v.eta, TEN + 180 + 420);
+});
+
+test('early, on time and late follow the limits', () => {
+  assert.deepEqual([-61, -60, 300, 301].map(punctuality), ['early', 'ontime', 'ontime', 'late']);
+});
+
+test('a vehicle at the terminus shows when it leaves, and is late once that is long past', () => {
+  const early = look(board(), -300, [fix('1U', TEN - 300, along(0))], [report('1U', 'A')]).vehicles[0];
+  assert.equal(early.leaves, TEN);
+  assert.equal(early.status, undefined);
+  const late = look(board(), 400, [fix('1U', TEN + 400, along(0))], [report('1U', 'A')]).vehicles[0];
+  assert.deepEqual([late.leaves, late.status, late.delay], [TEN, 'late', 400]);
+});
+
+test('a trip that GTT stops listing is remembered while it is still being driven', () => {
+  const b = board();
+  look(b, 800, [fix('1U', TEN + 800, along(5))], [report('1U', 'A')]);
+  const [v] = look(b, 900, [fix('1U', TEN + 900, along(6))], [report('1U', 'W')]).vehicles;
+  assert.deepEqual([v.to, v.delay], ['Est', 540]);
+});
+
+test('once a trip is over, driving the same street again does not bring it back', () => {
+  const b = board();
+  look(b, 600, [fix('1U', TEN + 600, along(LAST))], [report('1U', 'A')]);
+  assert.equal(look(b, 900, [fix('1U', TEN + 900, along(3))], []).vehicles[0].to, undefined);
+  const missedTheEnd = board();
+  look(missedTheEnd, 540, [fix('1U', TEN + 540, along(8.8))], [report('1U', 'A')]);
+  assert.equal(look(missedTheEnd, 900, [fix('1U', TEN + 900, along(3))], []).vehicles[0].to, undefined);
+});
+
+test('of two trips that could be, the one that fits best wins, whatever their order', () => {
+  for (const trips of [['A', 'W'], ['W', 'A']]) {
+    const [v] = look(board(), 1500, [fix('1U', TEN + 1500, along(5), { bearing: 270 })], trips.map((trip) => report('1U', trip))).vehicles;
+    assert.deepEqual([v.to, v.delay], ['Ovest', 0]);
+  }
+});
+
+test('at the terminus only the trips GTT lists now matter', () => {
+  const b = board();
+  look(b, -100, [fix('1U', TEN - 100, along(0))], [report('1U', 'A')]);
+  assert.equal(look(b, 620, [fix('1U', TEN + 620, along(0))], [report('1U', 'C')]).vehicles[0].leaves, TEN + 780);
+});
+
+test('of two trips, the vehicle is on the one that fits, and then on the next', () => {
+  const both = [report('1U', 'A'), report('1U', 'W')];
+  const b = board();
+  assert.equal(look(b, 300, [fix('1U', TEN + 300, along(5))], both).vehicles[0].to, 'Est');
+  const next = look(b, 700, [fix('1U', TEN + 700, along(LAST))], both).vehicles[0];
+  assert.deepEqual([next.to, next.leaves], ['Ovest', TEN + 1200]);
+});
+
+test('leaves out old positions and unknown lines, keeps vehicles without a trip', () => {
+  const fixes = [fix('1U', TEN - 301, along(1)), fix('2U', TEN, along(1), { route: 'X' }), fix('3U', TEN, along(1))];
+  const { vehicles } = look(board(), 0, fixes, [report('3U', 'not in the timetable')]);
+  assert.deepEqual(vehicles.map((v) => [v.id, v.to]), [['3', undefined]]);
+});
+
+test('two trams ten minutes apart by plan and one minute apart on the street are bunched', () => {
+  const fixes = [fix('1U', TEN + 960, along(7)), fix('2U', TEN + 960, along(6))]; // A nine minutes late, B on time
+  const { bunches } = look(board(), 960, fixes, [report('1U', 'A'), report('2U', 'B')]);
+  assert.equal(bunches.length, 1);
+  assert.deepEqual(bunches[0].ids, ['2', '1']); // the follower first
+  assert.deepEqual([bunches[0].line, bunches[0].to, bunches[0].gap, bunches[0].planned], ['4', 'Est', 60, 600]);
+});
+
+test('between the same two stops, the one behind is the follower', () => {
+  const fixes = [fix('1U', TEN + 1000, along(6.8)), fix('2U', TEN + 1000, along(6.2))];
+  const { bunches } = look(board(), 1000, fixes, [report('1U', 'A'), report('2U', 'B')]);
+  assert.deepEqual(bunches.map((b) => [b.ids, b.gap]), [[['2', '1'], 36]]);
+});
+
+test('no pair when planned close together, well apart, or running in opposite directions', () => {
+  const pairs = (seconds, ...cars) => look(board(), seconds, cars.map(([id, , spot, bearing]) => fix(id, TEN + seconds, along(spot), { bearing })), cars.map(([id, trip]) => report(id, trip))).bunches.length;
+  assert.equal(pairs(900, ['1U', 'B', 5, 90], ['2U', 'C', 4, 90]), 0);
+  assert.equal(pairs(960, ['1U', 'A', 9.4, 90], ['2U', 'B', 3, 90]), 0);
+  assert.equal(pairs(1500, ['1U', 'W', 5, 270], ['2U', 'B', 5.2, 90]), 0);
+});
+
+test('bunched means under a quarter of the plan, between one and three minutes', () => {
+  const cases = [[59, 240], [61, 240], [150, 600], [151, 600], [180, 1200], [181, 1200], [10, 239]];
+  assert.deepEqual(cases.map(([gap, planned]) => isBunched({ gap, planned })), [true, false, true, false, true, false, false]);
+});
