@@ -10,18 +10,21 @@ Store. That way no other tool needs your Apple password, and nothing expires.
 
 ## Put it on an iPhone
 
-1. Install Scriptable and open it once.
-2. Get `Torino Transit.scriptable` onto the phone, for example by sending it to yourself, and open it in Scriptable.
-3. Tap **Torino Transit** in Scriptable. The first start takes a little longer, because the phone fetches GTT's
+1. Install Scriptable.
+2. On the phone, download `TorinoTransit.scriptable` from this repository's **Releases**. The repository is private, so
+   GitHub asks you to sign in. Or send yourself the file.
+3. Open the file, tap the Share button, choose **Scriptable** and tap **Add to My Scripts**.
+4. In Scriptable, tap **Torino Transit**. The first start takes a little longer, because the phone fetches GTT's
    timetable (29 MB).
 
-The figures it collects are kept apart from the script, so they stay when a newer version replaces it.
+To install a newer version, delete the script in Scriptable first. The figures it has collected are kept apart from the
+script.
 
 ## Let it look while it is closed
 
 Add a Scriptable widget to the Home Screen, hold it, choose **Edit Widget** and pick **Torino Transit** as the script.
 
-The widget shows the share of vehicles that ran on time. Each time iOS refreshes it, the phone also takes a look at the
+The widget shows the share of vehicles that ran on time, and a tap on it opens the app. Each time iOS refreshes it, the phone also takes a look at the
 city, so the figures cover hours in which the app is closed.
 
 ## Make the file
