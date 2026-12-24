@@ -9,7 +9,7 @@ const GTT_VERY_LATE_2025 = '2.3%'; // Carta della mobilità 2026, page 38
 export function renderLines({ days, network, lines }, sort) {
   document.getElementById('lines-body').hidden = !network.seen;
   document.getElementById('lines-note').textContent = !network.seen
-    ? 'Nothing seen yet. The first figures appear as soon as the app reaches GTT.'
+    ? 'Nothing counted yet. The first figures appear as soon as the app sees vehicles with a known delay.'
     : `What this phone saw on ${number(days)} ${days === 1 ? 'day' : 'days'}.${days < SETTLED_DAYS ? ' Too few to compare lines fairly: give it about four weeks.' : ''}`;
   if (!network.seen) return;
 

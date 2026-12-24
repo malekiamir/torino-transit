@@ -130,6 +130,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: roun
   font-size: 0.875rem;
 }
 
+#map-view:has(.maplibregl-compact-show) .notice { margin-top: 2.75rem; } /* below the map credit while that is open */
+
 .legend { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; color: var(--ink-2); }
 .legend.glass { padding: 0.375rem 0.75rem; }
 .legend li { display: flex; align-items: center; gap: 0.3125rem; }

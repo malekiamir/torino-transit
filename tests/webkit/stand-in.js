@@ -35,8 +35,20 @@ const FileManager = { local: () => disk };
 
 class WebView {
   loadHTML(html, base) { return call('load', html, base); }
-  evaluateJavaScript(code, useCallback = false) { return call('evaluate', code, useCallback); }
-  present() { return call('present'); }
+  evaluateJavaScript(code, useCallback = false) {
+    if (this.sliding) native.shrink(); // Scriptable can do that: the page works on, but the screen stays white
+    return call('evaluate', code, useCallback);
+  }
+  present() {
+    this.sliding = true;
+    native.schedule(1000, () => (this.sliding = false));
+    return call('present');
+  }
+}
+
+class Alert {
+  addAction(text) { this.action = text; }
+  present() { return call('alert', this.title, this.message, this.action); }
 }
 
 const Timer = {

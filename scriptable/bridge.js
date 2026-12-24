@@ -49,6 +49,12 @@ window.scriptable = {
     };
   },
 
+  /** Nobody will listen any more. */
+  stop: () => handOver(),
+
+  /** Tells how big the page is, once it gets to draw: nobody can see it before that. */
+  look: (tell) => requestAnimationFrame(() => tell(`${innerWidth} x ${innerHeight}`)),
+
   /** A piece of the answer to a wish, in base64. */
   piece: (id, text) => waiting.get(id)?.pieces.push(Uint8Array.fromBase64(text)),
 

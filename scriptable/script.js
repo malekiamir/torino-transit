@@ -18,12 +18,7 @@ const GTT = {
 const GOING = 'gtt/vehicle_position'; // once the page asks for this, it has its timetable and works
 const MOST_LOOKS = 300; // how many a widget leaves for the app to go through: about a week's worth
 const PIECE = 2 ** 21; // characters of base64 given to the page at a time; each four stand for three bytes
-const STOPPED = `<!doctype html>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>:root { color-scheme: light dark; } body { font: 17px/1.5 system-ui; margin: 20vh 2rem; }</style>
-<h2>Torino Transit had to stop</h2>
-<p>The iPhone ended it twice in a row, usually because it ran short of memory. Close this page and a few other apps, then
-start it again.</p>`;
+const SLIDING = 1500; // ms in which the page slides onto the screen, with some to spare
 
 const disk = FileManager.local();
 const folder = disk.joinPath(disk.libraryDirectory(), 'torino-transit');
@@ -81,6 +76,15 @@ function within(ms, promise) {
   return Promise.race([promise, late]).finally(() => timer.invalidate());
 }
 
+/** Says something in a box of its own, which can be seen even when the page cannot. */
+async function say(title, message) {
+  const alert = new Alert();
+  alert.title = title;
+  alert.message = message;
+  alert.addAction('OK');
+  await alert.present();
+}
+
 /** Shows the page until it is closed, and grants its wishes. See bridge.js for the other side. */
 async function show() {
   const web = new WebView();
@@ -89,9 +93,26 @@ async function show() {
     Safari.open(url);
     return false;
   };
-  await web.loadHTML(PAGE, HOME);
+  // Scriptable does not always say when a page has loaded, at least once the web view is on screen. So don't count on it.
+  const load = () => within(5000, web.loadHTML(PAGE, HOME)).catch(() => {});
+  await load();
   let closed = false;
   const closing = web.present(true).then(() => (closed = true));
+
+  // Nothing may run in the page while it slides in. Scriptable can shrink it to nothing then: the app works, but the
+  // screen stays white. So wait, and then make sure that there is something to see.
+  for (let tries = 1; !closed; tries++) {
+    await within(SLIDING, closing).catch(() => {});
+    if (closed) break;
+    const look = web.evaluateJavaScript('scriptable.look(completion); 0', true);
+    const size = await within(4000, Promise.race([look, closing])).catch(String);
+    if (closed || /^[1-9]\d* x [1-9]/.test(size)) break;
+    if (tries === 2) {
+      await say('Is the page empty?', `Then close it and start Torino Transit again. (${size})`);
+      break;
+    }
+    await load();
+  }
 
   const news = []; // answers on their way to the page, as code that delivers them
   let busy = 0;
@@ -126,15 +147,16 @@ async function show() {
       const page = await within(5000, web.evaluateJavaScript('typeof scriptable')).catch(() => 'gone');
       if (closed || (page === 'object' && ++misses < 5)) continue;
       if (++failures === 2) { // a third try would only download the timetable again
-        console.error('iOS ended the page twice.');
-        await web.loadHTML(STOPPED);
+        await say('Torino Transit had to stop', 'The iPhone ended it twice in a row, usually because it ran short of '
+          + 'memory. Close it and a few other apps, then start it again.');
         return closing;
       }
       misses = news.length = 0;
       listening = null;
-      await web.loadHTML(PAGE, HOME);
+      await load();
     }
   }
+  web.evaluateJavaScript('scriptable.stop(); 0').catch(() => {}); // or Scriptable may think that the script still runs
 }
 
 // --- the widget ---

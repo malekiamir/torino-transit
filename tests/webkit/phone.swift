@@ -77,15 +77,6 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
               `"${document.getElementById('notice')?.textContent ?? document.body?.innerText.slice(0, 40)}"`,
             ].join(', ');
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        if !variant.hasSuffix("map") { // on virtual Macs, the simulator's graphics driver may crash when the map draws
-            settings.userContentController.addUserScript(WKUserScript(source: """
-                for (const kind of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
-                  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
-                    if (kind?.prototype[name]) kind.prototype[name] = () => {};
-                  }
-                }
-                """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
     }
 
     private func say(_ text: String) {
@@ -93,29 +84,13 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
 
     private func script() -> String {
-        if variant.hasPrefix("control") {
-            return """
-                const web = new WebView();
-                await web.loadHTML(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
-                  <body style="font: 40px system-ui; background: gold"><p>A plain page</p>`, 'https://torino-transit.invalid/');
-                await web.present(true);
-                """
-        }
         let file = Bundle.main.url(forResource: "Torino Transit", withExtension: "js")!
         var text = try! String(contentsOf: file, encoding: .utf8)
         func swap(_ old: String, _ new: String) {
             if !text.contains(old) { say("FAILED: the script has no \(old)") }
             text = text.replacingOccurrences(of: old, with: new)
         }
-        if variant.hasPrefix("shown-first") {
-            let present = "let closed = false;\n  const closing = web.present(true).then(() => (closed = true));"
-            swap("await web.loadHTML(PAGE, HOME);\n  \(present)", "\(present)\n  await web.loadHTML(PAGE, HOME);")
-        }
-        if variant.hasPrefix("layout") {
-            swap("height: 100dvh;", "height: 100%;")
-            swap(".view { position: fixed;", ".view { position: absolute;")
-            swap(".tabs {\n  position: fixed;", ".tabs {\n  position: absolute;")
-        }
+        if variant == "hasty" { swap("const SLIDING = 1500;", "const SLIDING = 0;") } // as version 1.1 did
         return text
     }
 
@@ -194,6 +169,17 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             bars.modalPresentationStyle = .fullScreen
             list.present(bars, animated: true) { self.say("on screen") }
         }
+        let shrink: @convention(block) () -> Void = { [unowned self] in
+            say("SHRUNK: code ran in the page while it slid in")
+            web.autoresizingMask = []
+            web.frame = .zero
+        }
+        let alert: @convention(block) (String, String, String, JSValue) -> Void = { [unowned self] title, message, action, done in
+            say("ALERT: \(title) \(message)")
+            let box = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            box.addAction(UIAlertAction(title: action, style: .default) { _ in done.call(withArguments: [NSNull(), 0]) })
+            (list.presentedViewController ?? list).present(box, animated: true)
+        }
         let schedule: @convention(block) (Double, JSValue) -> Int = { [unowned self] ms, then in
             lastTimer += 1
             let id = lastTimer
@@ -209,7 +195,8 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
         let offered: [(String, Any)] = [
             ("fetch", fetch), ("disk", disk), ("encode", encode), ("decode", decode), ("log", log), ("load", load),
-            ("evaluate", evaluate), ("present", present), ("schedule", schedule), ("cancel", cancel),
+            ("evaluate", evaluate), ("present", present), ("shrink", shrink), ("alert", alert), ("schedule", schedule),
+            ("cancel", cancel),
             ("library", library.path(percentEncoded: false)),
         ]
         for (name, what) in offered { native.setObject(what, forKeyedSubscript: name as NSString) }

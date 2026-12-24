@@ -22,14 +22,14 @@ xcrun simctl bootstatus "$phone" -b | tail -1
 xcrun simctl list devices booted | grep -A3 iOS
 xcrun simctl install "$phone" "$app" || exit 1
 
-for variant in control as-is shown-first layout as-is-map control-again; do
+for variant in first hasty second dark; do
+  [[ $variant == dark ]] && xcrun simctl ui "$phone" appearance dark
   log="$out/$variant.txt"
   SIMCTL_CHILD_VARIANT=$variant xcrun simctl launch --terminate-running-process --stderr="$log" "$phone" $id > /dev/null
   shots=5 pictures=""
-  [[ $variant == control* ]] && shots=2
-  [[ $variant == as-is ]] && shots=9 # the first start fetches the timetable
+  [[ $variant == first ]] && shots=10 # it fetches the timetable
   for shot in $(seq $shots); do
-    sleep 2
+    sleep 1
     xcrun simctl io "$phone" screenshot --type=jpeg "$out/$variant-$shot.jpg" 2> /dev/null
     pictures+="$(date -u +%T) picture $shot, "
   done

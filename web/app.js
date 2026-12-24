@@ -101,6 +101,7 @@ function renderNotice() {
   else if (!live) text = 'Starting up…';
   else if (now - live.at > OLD_AFTER) text = `GTT's live feed has stopped. Showing ${clock(live.at)}.`;
   else if (!live.vehicles.length) text = 'No buses or trams are reporting right now.';
+  else if (!live.vehicles.some((v) => v.to)) text = 'GTT only sends positions right now, so delays are unknown.'; // most nights
   else if (state.mapProblem) text = "The map background didn't load. Check the phone's connection.";
   else if (engine.updating) text = "Getting GTT's new timetable…";
   else if (expires && expires - now < WARN_BEFORE) text = `This app stops working on ${dayTime(expires)}. Renew it from your computer.`;
@@ -222,8 +223,8 @@ for (const radio of document.querySelectorAll('input[name="sort"]')) {
 function renderSeen() {
   const { looks, network, since } = engine.timetable ? engine.figures() : {};
   $('seen').replaceChildren(
-    el('strong', {}, looks ? `${number(network.seen)} sightings in ${number(looks)} ${looks === 1 ? 'look' : 'looks'}` : 'Nothing seen yet'),
-    el('p', {}, looks ? `Since ${onDay(since)}, by this phone alone.` : 'The app starts counting as soon as it reaches GTT.'),
+    el('strong', {}, looks ? `${number(network.seen)} sightings in ${number(looks)} ${looks === 1 ? 'look' : 'looks'}` : 'Nothing counted yet'),
+    el('p', {}, looks ? `Since ${onDay(since)}, by this phone alone.` : 'The app starts as soon as it sees vehicles with a known delay.'),
     state.expires ? el('p', {}, `The app works until ${dayTime(state.expires)}. Renew it from your computer before then.`) : '',
   );
 }

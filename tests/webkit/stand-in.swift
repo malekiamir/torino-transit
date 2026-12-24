@@ -124,6 +124,11 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             window.contentView = web
             window.orderFrontRegardless()
         }
+        let shrink: @convention(block) () -> Void = { [unowned self] in ended = "ran code in the page while it slid in" }
+        let alert: @convention(block) (String, String, String, JSValue) -> Void = { title, message, _, done in
+            print("  ALERT: \(title) \(message)")
+            done.call(withArguments: [NSNull(), 0])
+        }
         let schedule: @convention(block) (Double, JSValue) -> Int = { [unowned self] ms, then in
             lastTimer += 1
             let id = lastTimer
@@ -139,7 +144,8 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
         let offered: [(String, Any)] = [
             ("fetch", fetch), ("disk", disk), ("encode", encode), ("decode", decode), ("log", log), ("load", load),
-            ("evaluate", evaluate), ("present", present), ("schedule", schedule), ("cancel", cancel),
+            ("evaluate", evaluate), ("present", present), ("shrink", shrink), ("alert", alert), ("schedule", schedule),
+            ("cancel", cancel),
             ("library", library.path(percentEncoded: false)),
         ]
         for (name, what) in offered { native.setObject(what, forKeyedSubscript: name as NSString) }
@@ -209,7 +215,7 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
 
     private func live() async throws -> Bool {
-        try await page("return document.getElementById('notice').hidden") as? Bool == true
+        try await page("return /^(GTT only sends positions.*)?$/.test(document.getElementById('notice').textContent)") as? Bool == true
     }
 
     private func picture(_ name: String) async throws {
