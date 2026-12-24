@@ -37,11 +37,9 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         try? FileManager.default.removeItem(at: library)
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         let settings = WKWebViewConfiguration()
-        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 430, height: 850), configuration: settings)
-        window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        web = WKWebView(frame: .zero, configuration: settings) // in no window yet: Scriptable loads a page before it shows it
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 850), styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
-        window.contentView = web
-        window.orderFrontRegardless()
         web.navigationDelegate = self
         settings.userContentController.add(self, name: "completion")
         settings.userContentController.add(self, name: "log")
@@ -110,7 +108,11 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 }
             }
         }
-        let present: @convention(block) (JSValue) -> Void = { [unowned self] done in whenClosed = done }
+        let present: @convention(block) (JSValue) -> Void = { [unowned self] done in
+            whenClosed = done
+            window.contentView = web
+            window.orderFrontRegardless()
+        }
         let schedule: @convention(block) (Double, JSValue) -> Int = { [unowned self] ms, then in
             lastTimer += 1
             let id = lastTimer
@@ -179,6 +181,16 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         print("\(what): \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }
 
+    /// The most memory the page has taken so far. iOS ends pages that take too much.
+    private func mostMemory() -> String {
+        guard let page = web.value(forKey: "_webProcessIdentifier") as? Int32 else { return "unknown" }
+        var usage = rusage_info_v4()
+        let failed = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(page, RUSAGE_INFO_V4, $0) }
+        }
+        return failed == 0 ? "\(usage.ri_lifetime_max_phys_footprint / 1_000_000) MB" : "unknown"
+    }
+
     private func live() async throws -> Bool {
         try await page("return document.getElementById('notice').hidden") as? Bool == true
     }
@@ -197,7 +209,10 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         run(config: "{ runsInApp: true }")
         try await until("the app is on screen") { self.whenClosed != nil }
         let start = Date()
+        try await Task.sleep(for: .milliseconds(700))
+        try await picture("start")
         try await until("first start") { try await self.live() }
+        print("the most memory it took:", mostMemory())
         try await Task.sleep(for: .seconds(4))
         try await picture("map")
 
