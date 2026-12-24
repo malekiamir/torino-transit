@@ -30,7 +30,7 @@ enum Trial {
         }
     }
 
-    private static func say(_ text: String) {
+    static func say(_ text: String) {
         FileHandle.standardError.write(Data("\(text)\n".utf8))
     }
 

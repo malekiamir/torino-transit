@@ -185,7 +185,7 @@ function pill(name, fill, edge, ink) {
   const [height, scale] = [24, 3];
   const font = '700 12.5px system-ui, -apple-system, "Segoe UI", sans-serif';
   const canvas = document.createElement('canvas');
-  const pen = canvas.getContext('2d');
+  const pen = canvas.getContext('2d', { willReadFrequently: true });
   pen.font = font;
   const width = Math.max(26, Math.ceil(pen.measureText(name).width) + 14);
   canvas.width = width * scale; // this also resets the pen

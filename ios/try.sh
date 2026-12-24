@@ -20,12 +20,13 @@ try() { # name, what the result has to contain, script to run in the page
   for _ in $(seq 90); do grep -q ^DONE "$log" 2> /dev/null && break; sleep 1; done
   xcrun simctl io "$phone" screenshot "$out/$1.png" 2> /dev/null
   echo "== $1"; cat "$log"
-  if ! grep -Eq "^DONE .*$2" "$log" || grep -q "^PAGE" "$log"; then echo "FAILED: $1"; failed=1; fi
+  # The map's style causes a few harmless warnings, which do not say "error".
+  if ! grep -Eq "^DONE .*$2" "$log" || grep -Eqi "^PAGE.*error" "$log"; then echo "FAILED: $1"; failed=1; fi
 }
 
 # Helpers for the scripts below. The notice stays up until there is something to show.
 wait='const $ = (s) => document.querySelector(s); const sleep = (s) => new Promise((go) => setTimeout(go, s * 1000));
-const until = async (done) => { for (let n = 0; n < 120 && !done(); n++) await sleep(0.5); };
+const until = async (done) => { for (let n = 0; n < 60 && !done(); n++) await sleep(0.5); };
 const from = Date.now(); await until(() => $("#notice").hidden); const took = Date.now() - from;
 const saved = async () => (await (await fetch("saved/")).json()).join(", ");'
 

@@ -36,6 +36,9 @@ struct WebScreen: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+            #if DEBUG
+            Trial.say("PAGE error: its process ended")
+            #endif
             view.load(URLRequest(url: Pages.start))
         }
 

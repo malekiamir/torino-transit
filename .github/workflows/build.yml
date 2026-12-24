@@ -3,28 +3,36 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  iphone:
+  app:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - run: node make-timetable.mjs
-        continue-on-error: true # a build without a timetable can still be completed on another computer
       - run: brew install xcodegen && xcodegen
-      - name: Build for the iPhone
-        run: |
+      - run: |
           xcodebuild -quiet -project TorinoTransit.xcodeproj -scheme TorinoTransit -configuration Release \
             -destination generic/platform=iOS -derivedDataPath build CODE_SIGNING_ALLOWED=NO
-          mkdir -p out/Payload
-          cp -R build/Build/Products/Release-iphoneos/TorinoTransit.app out/Payload/
-          cd out && zip -qr TorinoTransit.ipa Payload && rm -r Payload
-      - name: Try it in the simulator
-        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/TorinoTransit.app Payload/
+          zip -qr TorinoTransit.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TorinoTransit
+          path: TorinoTransit.ipa
+  trial:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: node make-timetable.mjs
+      - run: brew install xcodegen && xcodegen
+      - run: |
           xcodebuild -quiet -project TorinoTransit.xcodeproj -scheme TorinoTransit -configuration Debug \
             -destination generic/platform=iOS\ Simulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO
-          bash ios/try.sh build/Build/Products/Debug-iphonesimulator/TorinoTransit.app out
+      - run: bash ios/try.sh build/Build/Products/Debug-iphonesimulator/TorinoTransit.app out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: TorinoTransit
+          name: Trial
           path: out

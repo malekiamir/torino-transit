@@ -13,12 +13,13 @@ Apple stops an app installed with a free Apple Account after 7 days. The app war
 
 Use the same Apple Account every time, and don't delete the app first. Then the figures it has collected stay.
 
-If signing in fails with error -29004, click **Reset Anisette State** in iloader, restart it and sign in again.
+If signing in fails with error -29004, click **Reset Anisette State** under Settings in iloader, restart iloader and
+sign in again.
 
 ## Build it
 
-On GitHub, open **Actions**, choose **Build** and click **Run workflow**. The result is a file called `TorinoTransit`
-under the finished run. It holds `TorinoTransit.ipa` and pictures of the app in Apple's simulator.
+On GitHub, open **Actions**, choose **Build** and click **Run workflow**. Under the finished run are two downloads:
+`TorinoTransit` holds the app, and `Trial` holds pictures of it in Apple's simulator.
 
 GitHub gives a free account $12 of build time a month, and Macs cost $0.062 a minute.
 
