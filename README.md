@@ -11,9 +11,9 @@ Store. That way no other tool needs your Apple password, and nothing expires.
 ## Put it on an iPhone
 
 1. Install Scriptable.
-2. On the phone, download `TorinoTransit.scriptable` from this repository's **Releases**. The repository is private, so
-   GitHub asks you to sign in. Or send yourself the file.
-3. Open the file, tap the Share button, choose **Scriptable** and tap **Add to My Scripts**.
+2. On the phone, download `TorinoTransit.scriptable` from this repository's **Releases**. Safari keeps it under Downloads.
+3. Open the file, tap the Share button, choose **Scriptable** and tap **Add to My Scripts**. The file itself may look
+   white; that is only its preview.
 4. In Scriptable, tap **Torino Transit**. The first start takes a little longer, because the phone fetches GTT's
    timetable (29 MB).
 
@@ -72,8 +72,7 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 | `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, draws the widget |
 | `ios/` | the same job in an app of its own |
 
-On GitHub, **Actions** offers two workflows. GitHub gives a free account $12 of build time a month, and Macs cost $0.062
-a minute.
+On GitHub, **Actions** offers two workflows. Both run on Macs, whose minutes cost build time in a private copy.
 
 - **Try the Scriptable version** uses the finished script on a Mac and in an iPhone simulator, and saves pictures of the
   screens. A stand-in plays Scriptable's part, so a real iPhone can still differ. It takes about 5 minutes.

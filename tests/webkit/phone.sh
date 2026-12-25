@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$1" && out=$(cd "$1" && pwd)
 app="$out/../StandIn.app" id=app.torinotransit.standin
 
-# The user's iPhone first, and one that surely exists second.
+# The iPhone it was first made for, or else one that surely exists.
 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 phone=$(xcrun simctl create Trial "iPhone 14 Pro Max" $runtime || xcrun simctl create Trial "iPhone 17" $runtime) || exit 1
 xcrun simctl boot "$phone" &
