@@ -6,7 +6,7 @@ bunched. The phone does all the work by itself, without a computer, a server or 
 It talks to GTT, to OpenFreeMap for the map, and once to unpkg.com for the library that draws the map.
 
 The app is a script for [Scriptable](https://apps.apple.com/it/app/scriptable/id1405459188), a free app from the App
-Store. That way no other tool needs your Apple password, and nothing expires.
+Store.
 
 ## Put it on an iPhone
 
