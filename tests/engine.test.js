@@ -229,7 +229,7 @@ test('carries on with the old timetable when the new one fails', async () => {
   assert.equal((await e.look()).vehicles[0].to, 'Est');
 });
 
-test('a download that broke off is tried again after ten minutes, and one that worked after an hour', async () => {
+test('a download that broke off is tried again after ten minutes, then after twenty, and one that worked after an hour', async () => {
   const { engine: e, gtt, asked } = await engine({ version: 'v2', broken: true });
   const tries = async (...seconds) => {
     asked.length = 0;
@@ -239,9 +239,9 @@ test('a download that broke off is tried again after ten minutes, and one that w
   assert.deepEqual([await tries(0), await tries(20, 590), await tries(600)], [1, 0, 1]);
   gtt.broken = false;
   gtt.version = 'v3';
-  assert.equal(await tries(1200), 1);
+  assert.deepEqual([await tries(1200, 1790), await tries(1800)], [0, 1]);
   gtt.version = 'v4';
-  assert.deepEqual([await tries(1800, 4790), await tries(4800)], [0, 1]);
+  assert.deepEqual([await tries(2400, 5390), await tries(5400)], [0, 1]);
 });
 
 test('falls back to the built-in timetable when the saved one is damaged', async () => {

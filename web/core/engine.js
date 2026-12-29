@@ -10,7 +10,7 @@ const FEEDS = ['vehicle_position', 'trip_update'];
 const TOO_MANY_UNKNOWN = 0.01; // share of trips missing from the timetable before looking for a new one
 const WEEK = 7; // days; an older timetable may be outdated, because GTT corrects the calendar, and the metro, which is never seen live
 const TRY_AGAIN = 3600; // seconds between looks for a new timetable
-const SOONER = 600; // the same after a download that broke off. Not at once, because it may take 30 MB each time
+const SOONER = 600; // the same after a download that broke off. Doubles each time, because it may always take 30 MB for nothing
 const SAVED_TIMETABLE = 'timetable.json';
 const AT_ONCE = 20; // earlier looks to read together, because every trip to the phone's files takes a moment
 
@@ -20,6 +20,7 @@ export class Engine {
   #convert;
   #board = null;
   #checked = 0; // when we last looked for a new timetable
+  #pause = SOONER;
   #latest = 0; // when we last had GTT's latest one for sure
   #held = null; // what #latest was when earlier looks turned out to need a newer one
   #isAsking = false; // whether there is a new timetable
@@ -91,7 +92,9 @@ export class Engine {
     if (this.#isAsking || now - this.#checked < TRY_AGAIN) return;
     await this.#download(now).catch((error) => { // the old one knows most trips
       console.warn('no new timetable:', error);
-      this.#checked = Math.min(this.#checked, now - TRY_AGAIN + SOONER);
+      if (this.#checked !== now) return; // there was no connection at all, so the next look tries again
+      this.#checked -= TRY_AGAIN - this.#pause;
+      this.#pause = Math.min(TRY_AGAIN, 2 * this.#pause);
     });
   }
 

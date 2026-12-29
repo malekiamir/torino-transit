@@ -14,6 +14,8 @@ const ON_FOOT = 1000; // metres that are quicker to walk than to ride
 const UNSAID = 90; // seconds; a shorter walk is not on the screen, so what counts then is when to be at the stop
 const RECORD_AGE = 60; // seconds before the phone's record is read again, if there is more in it
 const OVERDUE = 3600; // seconds after its planned time that a vehicle may still come
+const SMALL_HOURS = 25 * 3600; // who asks from one at night on
+const MORNING = 8 * 3600; // needs the next day's trips up to this hour as well
 
 export class Planner {
   #engine;
@@ -80,7 +82,7 @@ export class Planner {
     const clock = now - dayStart(today); // seconds into the service day
     const vehicles = underway(live, now);
     const ask = (when, aim) => {
-      const plan = this.#planOf(when);
+      const plan = this.#planOf(when, aim.now);
       const onTheWay = when === today ? vehicles : new Map();
       const search = (metres) => advise(plan, this.#stops, this.#access(from, plan, metres), this.#access(to, plan, metres), {
         ...aim,
@@ -122,7 +124,7 @@ export class Planner {
     const zero = dayStart(today);
     const vehicles = underway(live, now);
     const known = this.#timetable.stops.find(({ code }) => code === stop.code); // `stop` may be from an earlier timetable
-    const calls = this.#planOf(today).calls(known);
+    const calls = this.#planOf(today, now - zero).calls(known);
     const found = [];
     for (const { course, n } of calls) {
       if (n === course.stops.length - 1) continue; // nobody gets on there
@@ -167,9 +169,10 @@ export class Planner {
 
   /** What to expect at the n-th stop of a trip whose vehicle is on its way: its delay now, and what may change until then. */
   #fromNow(trip, n, { leg, delay }, clock) {
-    const minutes = Math.max(0, trip.start + trip.times[n] + delay - clock) / 60;
-    const least = leg < 0 ? 0 : -Infinity; // it makes up for nothing before it has left
-    return { live: true, now: delay, seen: 1, others: false, delays: this.#usual.changes(minutes).map((change) => delay + Math.max(least, change)) };
+    const planned = trip.start + trip.times[n];
+    const least = leg < 0 ? clock - planned : -Infinity; // while it still waits at the terminus, it has not been here
+    const changes = this.#usual.changes(Math.max(0, planned + delay - clock) / 60);
+    return { live: true, now: delay, seen: 1, others: false, delays: changes.map((change) => Math.max(least, delay + change)) };
   }
 
   /** The stops to walk to, within so many metres if there is one. A line that rests on that day does not count as near. */
@@ -179,12 +182,15 @@ export class Planner {
     return served ? near : this.#stops.near(place, TO_FAR_STOP);
   }
 
-  #planOf(day) {
-    if (!this.#plans.has(day)) {
+  /** The plan of a day for a question asked at `clock`, in seconds from its start. */
+  #planOf(day, clock = 0) {
+    const until = clock < SMALL_HOURS ? undefined : MORNING;
+    const key = `${day} ${until}`;
+    if (!this.#plans.has(key)) {
       if (this.#plans.size > 2) this.#plans.clear();
-      this.#plans.set(day, new DayPlan(this.#timetable, day));
+      this.#plans.set(key, new DayPlan(this.#timetable, day, until));
     }
-    return this.#plans.get(day);
+    return this.#plans.get(key);
   }
 }
 

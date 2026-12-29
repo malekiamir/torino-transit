@@ -73,12 +73,6 @@ test('the last buses of the night belong to it, though GTT counts them to the da
   assert.deepEqual(['2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21'].map(starts), [[27.5], [3.5, 27.5], [3.5], []]);
 });
 
-test('for whoever asks before four in the morning, the first trips after that belong to the night too', () => {
-  const { timetable } = city({ N4U: { stops: [0, 9], times: [0, 600], starts: [4.25 * 3600, 9 * 3600], entry: 0 } });
-  const [night] = new DayPlan(timetable, TUESDAY).courses.filter(({ line }) => line === 'N4');
-  assert.deepEqual(night.trips.map((trip) => trip.start / 3600), [4.25, 9, 28.25]);
-});
-
 test('the last buses of a night in which the clocks change keep their times', () => {
   // Half past three on Sunday 28 March is only two and a half hours after midnight, and on 31 October four and a half.
   for (const [from, saturday, hours] of [['2027-03-22', '2027-03-27', 26.5], ['2027-10-25', '2027-10-30', 28.5]]) {

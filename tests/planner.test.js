@@ -212,7 +212,25 @@ test('a vehicle that should have left its terminus is still to come, and gets la
   };
   assert.deepEqual([next(100, 120), next(103, 120), next(103, 400)], [[120, 120], [300, 120], [580, 400]]);
   const [{ legs: [{ basis, trips }], usual }] = p.ways(place('stop 3'), place('stop 9'), { now: TEN + 240, live }).ways;
-  assert.deepEqual([basis, trips[0].leaves - ten, trips[0].delay, minutes(usual)], ['live', 180, 240, 13]);
+  assert.deepEqual([basis, trips[0].leaves - ten, trips[0].delay, Math.round(minutes(usual))], ['live', 180, 240, 13]);
+  // Who stands at the terminus gets it for sure. Further on one has to allow for it making up time.
+  const go = (from) => p.ways(place(from), place('stop 10'), { now: TEN + 180, live }).ways[0];
+  const [first, later] = [go('stop 0'), go('stop 6')];
+  assert.deepEqual([first.be - ten, first.legs[0].trips.map(({ id, odds }) => [id, odds])], [180, [['A', 1]]]);
+  assert.ok(later.be < ten + 6 * 60 + 180 && later.legs[0].trips[0].id === 'A', `${later.be - ten}`);
+});
+
+test('in the small hours the first trips of the morning are the next ones, but not during the day before', async () => {
+  // On Sunday there is only line 9, at five in the morning, and on Monday line 4 begins at half past four.
+  const { planner: p, engine, place } = await planner({ more: { trips: { ...stored().trips, M: [0, 0, 0, 0, 0, 4.5 * 3600, 0], S: [1, 0, 2, 2, 1, 5 * 3600, 1] } } });
+  const sunday = TEN + 5 * 86_400;
+  const card = (hours) => {
+    const { lines, next } = p.departures(engine.timetable.stops[0], { now: sunday + hours * 3600 });
+    return [[...lines].sort(), next.map(({ at }) => (at - sunday) / 3600)];
+  };
+  assert.deepEqual([2, 14.9, 16.5].map(card), [[['9'], []], [['9'], []], [['4', '9'], [18.5]]]); // noon, nearly one at night, half past two
+  const [way] = p.ways(place('stop 0'), place('stop 9'), { now: sunday + 17 * 3600 }).ways;
+  assert.equal(way.legs[0].trips[0].leaves / 3600, 28.5);
 });
 
 test('departures go by the timetable of the moment', async () => {

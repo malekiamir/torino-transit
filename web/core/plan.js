@@ -2,7 +2,7 @@
 
 import { dayNumber, dayOf, dayStart, kindOfDay, kindOfTraffic } from './clock.js';
 
-const NEXT_MORNING = 8 * 3600; // until then, the next day's trips belong to the night as well. The app's day ends at four
+const NIGHT_ENDS = 4 * 3600; // the app's day ends at four
 
 /**
  * All trips of a line that serve the same stops in the same order: a course. Its trips are sorted by departure. The time of
@@ -12,7 +12,8 @@ export class DayPlan {
   courses = [];
   #calls = new Map(); // stop -> [{ course, n }]
 
-  constructor(timetable, day) {
+  /** Trips of the next day belong to the night as well if they start before `until`, in seconds from that midnight. */
+  constructor(timetable, day, until = NIGHT_ENDS) {
     this.day = day;
     this.kind = kindOfTraffic(day);
     const { stored } = timetable;
@@ -36,8 +37,8 @@ export class DayPlan {
     for (const [id, trip] of Object.entries(stored.trips)) {
       const [route, , , , , start, entry] = trip;
       if ((underground.has(route) ? metro : today)?.has(entry)) add(id, trip, start);
-      // GTT counts the last buses of the night, at half past three, to the day after. And who asks at that hour needs the first.
-      if (start < NEXT_MORNING && !underground.has(route) && tomorrow.has(entry)) add(id, trip, start + untilNext);
+      // GTT counts the last buses of the night, at half past three, to the day after.
+      if (start < until && !underground.has(route) && tomorrow.has(entry)) add(id, trip, start + untilNext);
     }
     for (const course of courses.values()) {
       course.trips.sort((a, b) => a.start - b.start);
