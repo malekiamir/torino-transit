@@ -1,12 +1,13 @@
 // The Lines tab: how punctual each line was whenever this phone looked.
 
-import { byLine, el, number, percent } from './format.js';
+import { byLine, el, fill, number, onward, percent, splitBar } from './format.js';
+import { ENOUGH } from './hours.js';
 
-const ENOUGH = 30; // fewer sightings than this say nothing about a line
 const SETTLED_DAYS = 20;
 const GTT_VERY_LATE_2025 = '2.3%'; // Carta della mobilità 2026, page 38
 
-export function renderLines({ days, network, lines }, sort) {
+/** `open` is called with a line, or with null for all of them, when someone wants to know more. */
+export function renderLines({ days, network, lines }, sort, open) {
   document.getElementById('lines-body').hidden = !network.seen;
   document.getElementById('lines-note').textContent = !network.seen
     ? 'Nothing counted yet. The first figures appear as soon as the app sees vehicles with a known delay.'
@@ -23,32 +24,31 @@ export function renderLines({ days, network, lines }, sort) {
   const thin = lines.filter((line) => line.seen < ENOUGH);
   known.sort(sort === 'ontime' ? (a, b) => onTime(a) - onTime(b) || byNumber(a, b) : byNumber);
   thin.sort(byNumber);
-  document.getElementById('line-list').replaceChildren(...known.map(row), ...thin.map(thinRow));
+  fill(document.getElementById('line-list'),
+    row({ line: 'All', ends: 'All lines together', ...network }, () => open(null)),
+    ...known.map((line) => row(line, () => open(line))),
+    ...thin.map(thinRow),
+  );
 }
 
 const onTime = ({ early, late }) => 1 - early - late;
 
+export const endsOf = (line) => line.ends.replaceAll(' - ', ' – ');
+
 const tile = (label, value, detail) =>
   el('div', {}, el('dt', {}, label), el('dd', {}, value, el('small', {}, detail)));
 
-function row(line) {
-  const parts = { early: line.early, ontime: onTime(line), late: line.late };
-  const bar = el('div', { class: 'split', 'aria-hidden': 'true' });
-  for (const [kind, share] of Object.entries(parts)) {
-    if (share > 0) {
-      const part = el('i', { class: kind });
-      part.style.flex = `${share} 0 0`;
-      bar.append(part);
-    }
-  }
-  const detail = `${percent(line.early)} early · ${percent(line.late)} late · ${number(line.seen)} sightings`;
-  return item(line, [bar, el('span', { class: 'meta' }, detail)], percent(parts.ontime), `${percent(parts.ontime)} on time`);
-}
+const row = (line, onclick) =>
+  el('li', {}, el('button', { type: 'button', 'data-key': line.line, 'aria-haspopup': 'dialog', onclick },
+    el('span', { class: 'pill' }, line.line),
+    el('div', {},
+      el('span', { class: 'ends' }, endsOf(line)),
+      splitBar(line),
+      el('span', { class: 'meta' }, `${percent(line.early)} early · ${percent(line.late)} late · ${number(line.seen)} sightings`)),
+    el('span', { class: 'figure', 'aria-label': `${percent(onTime(line))} on time` }, percent(onTime(line)), onward())));
 
-const thinRow = (line) => item(line, [el('span', { class: 'meta' }, `Not enough yet (${line.seen} seen)`)], '–', 'not known');
-
-const item = (line, details, figure, spoken) =>
+const thinRow = (line) =>
   el('li', {},
     el('span', { class: 'pill' }, line.line),
-    el('div', {}, el('span', { class: 'ends' }, line.ends.replaceAll(' - ', ' – ')), ...details),
-    el('span', { class: 'figure', 'aria-label': spoken }, figure));
+    el('div', {}, el('span', { class: 'ends' }, endsOf(line)), el('span', { class: 'meta' }, `Not enough yet (${line.seen} seen)`)),
+    el('span', { class: 'figure', 'aria-label': 'not known' }, '–'));

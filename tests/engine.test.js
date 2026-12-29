@@ -1,55 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Engine } from '../web/core/engine.js';
-import { History } from '../web/core/history.js';
 import { along, fix, memory, positionsFeed, report, stored, TEN, tripsFeed } from './helpers.js';
 
-const running = (id, delay, { route = '4U', trip = id } = {}) => ({ id, route, delay, trip: { id: trip } });
-const routes = new Map([['4U', { id: '4U', line: '4', mode: 'tram', ends: 'Ovest - Est' }]]);
-
-test('a trip counts once every ten minutes, and vehicles without a delay never', async () => {
-  const history = new History(memory());
-  for (const seconds of [0, 20, 599]) await history.add({ at: TEN + seconds, vehicles: [running('1', 0), { id: '2', route: '4U' }] });
-  assert.equal(history.figures(routes).network.seen, 1);
-  await history.add({ at: TEN + 600, vehicles: [running('1', 0)] });
-  assert.deepEqual([history.figures(routes).network.seen, history.figures(routes).looks], [2, 2]);
-});
-
-test('figures give shares per line, over all days, also after a restart', async () => {
-  const files = memory();
-  const history = new History(files);
-  await history.add({ at: TEN, vehicles: [running('1', -90), running('2', 0), running('3', 301), running('4', 601)] });
-  await history.add({ at: TEN + 86_400, vehicles: [running('1', 0), running('9', 0, { route: 'gone' })] });
-  const again = new History(files);
-  await again.load();
-  for (const h of [history, again]) {
-    const { since, days, network, lines } = h.figures(routes);
-    assert.deepEqual([since, days, network.seen], ['2026-12-15', 2, 6]);
-    assert.deepEqual(lines, [{ ...routes.get('4U'), seen: 5, early: 0.2, late: 0.4, veryLate: 0.2 }]);
-  }
-  await again.add({ at: TEN + 86_400 + 30, vehicles: [running('1', 0)] });
-  assert.equal(again.figures(routes).network.seen, 6); // it remembers what it counted before the restart
-});
-
-test('a damaged day does not take the others with it', async () => {
-  const files = memory();
-  await new History(files).add({ at: TEN, vehicles: [running('1', 0)] });
-  files.kept.set('seen-2026-12-14.json', '{"looks": 3, "li');
-  const history = new History(files);
-  await history.load();
-  assert.deepEqual([history.figures(routes).days, history.figures(routes).network.seen], [1, 1]);
-});
+/** The made-up city, but line 4 takes twenty minutes more to its last stop. Otherwise it would all be near the end: see history.js. */
+const city = (more) => stored({ times: [[0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 1800], [0, 300, 700, 1200]], ...more });
 
 /** An engine with a pretend GTT. Change `gtt` to change what it answers. */
 async function engine({ files = memory(), ...answers } = {}) {
-  const gtt = { fixes: [fix('1U', TEN + 150, along(2.5))], reports: [report('1U', 'A')], version: 'v1', timetable: stored(), ...answers };
+  const gtt = { fixes: [fix('1U', TEN + 150, along(2.5))], reports: [report('1U', 'A')], version: 'v1', timetable: city(), ...answers };
   const asked = [];
   const get = async (address, { method = 'GET' } = {}) => {
     asked.push(`${method} ${address}`);
     if (gtt.offline) throw new Error('offline');
     if (gtt.bare && address === 'timetable.json') throw new Error('404');
+    if (gtt.busy && address === 'gtt/timetable') throw new Error('503');
     const body = {
-      'timetable.json': () => JSON.stringify(stored()),
+      'timetable.json': () => JSON.stringify(city()),
       'gtt/vehicle_position': () => positionsFeed(TEN + 150, gtt.fixes),
       'gtt/trip_update': () => tripsFeed(TEN + 150, gtt.reports),
       'gtt/timetable': () => '',
@@ -65,7 +32,7 @@ async function engine({ files = memory(), ...answers } = {}) {
   if (!gtt.offline) await made.start();
   return { engine: made, gtt, asked, files };
 }
-const settled = async (e) => { while (e.updating) await new Promise((go) => setImmediate(go)); };
+const settled = async (e) => { do await new Promise((go) => setImmediate(go)); while (e.updating); }; // it asks GTT first
 
 test('a look fetches both feeds, describes the city and counts what it saw', async () => {
   const { engine: e, asked } = await engine();
@@ -73,6 +40,20 @@ test('a look fetches both feeds, describes the city and counts what it saw', asy
   assert.deepEqual([picture.at, picture.vehicles[0].line, picture.vehicles[0].status], [TEN + 150, '4', 'ontime']);
   assert.equal(e.figures().network.seen, 1);
   assert.deepEqual(asked, ['GET timetable.json', 'GET gtt/vehicle_position', 'GET gtt/trip_update']);
+});
+
+test('following the vehicles takes their positions alone, and leaves the record as it is', async () => {
+  const { engine: e, gtt, asked, files } = await engine();
+  assert.equal(await e.follow(), null);
+  await e.look();
+  const kept = new Map(files.kept);
+  asked.length = 0;
+  gtt.fixes = [fix('1U', TEN + 160, along(2.7))];
+  const { vehicles: [v] } = await e.follow();
+  assert.deepEqual([v.fix, v.to, asked], [TEN + 160, 'Est', ['GET gtt/vehicle_position']]);
+  assert.deepEqual([e.figures().looks, files.kept], [1, kept]);
+  gtt.offline = true;
+  await assert.rejects(e.follow(), /offline/);
 });
 
 test('goes through the looks taken while the app was closed, skips a broken one, and clears them away', async () => {
@@ -88,11 +69,88 @@ test('goes through the looks taken while the app was closed, skips a broken one,
   const { engine: e } = await engine({ files });
   await e.catchUp();
   assert.deepEqual([e.figures().network.seen, e.figures().looks], [2, 2]);
-  assert.deepEqual([...files.kept.keys()], ['seen-2026-12-15.json']);
+  assert.deepEqual([...files.kept.keys()], ['delays-2026-12-15.json', 'seen-2026-12-15.json', 'widget.json']);
+});
+
+test('looks taken while the app was closed wait for a timetable that knows their trips', async () => {
+  const files = memory({
+    [`look-${TEN + 150}-vehicle_position`]: positionsFeed(TEN + 150, [fix('1U', TEN + 150, along(2.5))]),
+    [`look-${TEN + 150}-trip_update`]: tripsFeed(TEN + 150, [report('1U', 'NEW')]),
+  });
+  const fresh = city();
+  fresh.trips.NEW = fresh.trips.A;
+  const { engine: e, gtt, asked } = await engine({ files, version: 'v2', timetable: fresh, broken: true });
+  let read = 0;
+  const { bytes } = files;
+  files.bytes = (name) => (read++, bytes(name));
+  for (let n = 0; n < 3; n++) {
+    await e.catchUp();
+    await settled(e);
+  }
+  assert.deepEqual([files.kept.size, read, asked.filter((a) => a === 'convert v2').length], [2, 2, 1]); // nobody goes through them in vain
+  gtt.broken = false;
+  await e.update(Date.now() / 1000 + 7200);
+  await e.catchUp();
+  assert.equal(e.figures().network.seen, 1);
+  assert.deepEqual([...files.kept.keys()], ['timetable.json', 'delays-2026-12-15.json', 'seen-2026-12-15.json', 'widget.json']);
+});
+
+test('looks from before GTT changed its timetable are counted at once, and a strange one does not stop them', async () => {
+  const files = memory();
+  const keep = (time, reports) => {
+    files.kept.set(`look-${time}-vehicle_position`, positionsFeed(time, [fix('1U', time, along((time - TEN) / 60))]));
+    files.kept.set(`look-${time}-trip_update`, tripsFeed(time, reports));
+  };
+  keep(TEN + 60, [report('1U', 'A')]);
+  keep(TEN + 120, [{ ...report('1U', 'A'), day: 'soon' }]);
+  keep(TEN + 180, [report('1U', 'A')]);
+  for (let n = 0; n < 25; n++) keep(TEN + 240 + n, [report('1U', 'NEW')]);
+  const { engine: e, gtt } = await engine({ files, version: 'v2', broken: true });
+  await e.catchUp();
+  await settled(e);
+  assert.equal(e.figures().network.seen, 1); // the trip counts once
+  assert.equal([...files.kept.keys()].filter((name) => name.startsWith('look-')).length, 50);
+  const fresh = city();
+  Object.assign(gtt, { broken: false, timetable: { ...fresh, trips: { NEW: fresh.trips.A } } }); // the old trips are gone from it
+  await e.update(Date.now() / 1000 + 7200);
+  await e.catchUp();
+  assert.deepEqual([e.figures().network.seen, [...files.kept.keys()].some((name) => name.startsWith('look-'))], [2, false]);
+});
+
+test('looks with trips that GTT itself does not know do not wait for ever', async () => {
+  const files = memory({
+    [`look-${TEN + 150}-vehicle_position`]: positionsFeed(TEN + 150, [fix('1U', TEN + 150, along(2.5)), fix('2U', TEN + 150, along(1.5))]),
+    [`look-${TEN + 150}-trip_update`]: tripsFeed(TEN + 150, [report('1U', 'A'), report('2U', 'STRANGE')]),
+  });
+  const { engine: e } = await engine({ files });
+  await e.catchUp();
+  await settled(e); // GTT has no newer one
+  await e.catchUp();
+  assert.deepEqual([e.figures().network.seen, [...files.kept.keys()].filter((name) => name.startsWith('look-'))], [1, []]);
+});
+
+test('the live picture does not depend on saving, and earlier looks wait until they are saved', async () => {
+  const time = TEN + 60;
+  const files = memory({
+    [`look-${time}-vehicle_position`]: positionsFeed(time, [fix('2U', time, along(1))]),
+    [`look-${time}-trip_update`]: tripsFeed(time, [report('2U', 'A')]),
+  });
+  const { write } = files;
+  files.write = async () => { throw new Error('the phone is full'); };
+  const { engine: e } = await engine({ files });
+  for (let n = 0; n < 2; n++) {
+    await e.catchUp();
+    assert.equal((await e.look()).vehicles.length, 1);
+    assert.equal(files.kept.size, 2);
+  }
+  files.write = write;
+  await e.catchUp();
+  assert.deepEqual([...files.kept.keys()], ['delays-2026-12-15.json', 'seen-2026-12-15.json', 'widget.json']);
+  assert.equal(e.figures().network.seen, 1); // trying again did not count anything twice
 });
 
 test('gets the new timetable when too many trips are unknown, and keeps it', async () => {
-  const fresh = stored();
+  const fresh = city();
   fresh.trips.NEW = fresh.trips.A;
   const { engine: e, asked, files } = await engine({ reports: [report('1U', 'NEW')], version: 'v2', timetable: fresh });
   assert.equal((await e.look()).vehicles[0].to, undefined);
@@ -112,11 +170,56 @@ test('does not download the timetable it already has, nor keep asking', async ()
 });
 
 test('one strange trip among many is no reason for a new timetable', async () => {
-  const reports = [...Array.from({ length: 10 }, (_, n) => report(`${n}U`, 'A')), report('99U', 'STRANGE')];
+  const reports = [...Array.from({ length: 100 }, (_, n) => report(`${n}U`, 'A')), report('999U', 'STRANGE')];
   const { engine: e, asked } = await engine({ reports, version: 'v2' });
   await e.look();
   await settled(e);
   assert.ok(!asked.includes('HEAD gtt/timetable'));
+});
+
+test('looks for a new timetable when the one it has is more than a week old, or ends within a week', async () => {
+  const day = '1111111';
+  for (const [more, times] of [[{ from: '2026-12-08' }, 0], [{ from: '2026-12-07' }, 1], [{ calendar: [day, day] }, 1], [{ calendar: [`${day}11`, day] }, 0]]) {
+    const { engine: e, asked } = await engine({ files: memory({ 'timetable.json': JSON.stringify(city(more)) }) });
+    for (let n = 0; n < 2; n++) await e.look();
+    await settled(e);
+    assert.equal(asked.filter((a) => a === 'HEAD gtt/timetable').length, times);
+  }
+});
+
+test('a moment in which GTT does not answer is not a check for a new timetable', async () => {
+  const { engine: e, gtt, asked } = await engine({ reports: [report('1U', 'STRANGE')], busy: true });
+  const checks = () => asked.filter((a) => a === 'HEAD gtt/timetable').length;
+  for (let n = 1; n < 4; n++) {
+    await e.look();
+    await settled(e);
+    assert.equal(checks(), n);
+  }
+  gtt.busy = false;
+  for (let n = 0; n < 3; n++) {
+    await e.look();
+    await settled(e);
+  }
+  assert.equal(checks(), 4); // and now not for an hour
+});
+
+test('asks for a new timetable once at a time', async () => {
+  const { engine: e, asked } = await engine({ version: 'v2' });
+  await Promise.all([e.update(TEN), e.update(TEN + 1), e.update(TEN + 7200)]);
+  assert.deepEqual(asked.filter((a) => /timetable$|convert/.test(a)), ['HEAD gtt/timetable', 'convert v2']);
+});
+
+test('says that a new timetable comes only while it does', async () => {
+  const { engine: e, gtt } = await engine({ reports: [report('1U', 'STRANGE')] });
+  const told = [];
+  let updating = false;
+  Object.defineProperty(e, 'updating', { get: () => updating, set: (now) => { updating = now; told.push(now); } });
+  await e.update(TEN);
+  assert.ok(!told.includes(true)); // it is the one the phone has
+  gtt.version = 'v2';
+  await e.update(TEN + 7200);
+  assert.ok(told.includes(true));
+  assert.equal(e.updating, false);
 });
 
 test('carries on with the old timetable when the new one fails', async () => {
@@ -126,10 +229,32 @@ test('carries on with the old timetable when the new one fails', async () => {
   assert.equal((await e.look()).vehicles[0].to, 'Est');
 });
 
+test('a download that broke off is tried again after ten minutes, and one that worked after an hour', async () => {
+  const { engine: e, gtt, asked } = await engine({ version: 'v2', broken: true });
+  const tries = async (...seconds) => {
+    asked.length = 0;
+    for (const time of seconds) await e.update(TEN + time);
+    return asked.filter((one) => one.startsWith('convert')).length;
+  };
+  assert.deepEqual([await tries(0), await tries(20, 590), await tries(600)], [1, 0, 1]);
+  gtt.broken = false;
+  gtt.version = 'v3';
+  assert.equal(await tries(1200), 1);
+  gtt.version = 'v4';
+  assert.deepEqual([await tries(1800, 4790), await tries(4800)], [0, 1]);
+});
+
 test('falls back to the built-in timetable when the saved one is damaged', async () => {
   const { engine: e, asked } = await engine({ files: memory({ 'timetable.json': '{"version": "v0", "routes": [' }) });
   assert.equal(e.timetable.version, 'v1');
   assert.ok(asked.includes('GET timetable.json'));
+});
+
+test('fetches the timetable again when the one on the phone was stored by an older version of the app', async () => {
+  const { form: _, ...older } = city();
+  const { engine: e, asked } = await engine({ bare: true, files: memory({ 'timetable.json': JSON.stringify(older) }) });
+  assert.deepEqual(asked, ['GET timetable.json', 'HEAD gtt/timetable', 'convert v1']);
+  assert.equal((await e.look()).vehicles[0].to, 'Est');
 });
 
 test('gets the timetable from GTT when none is built in, and keeps it', async () => {

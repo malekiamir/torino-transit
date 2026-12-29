@@ -15,13 +15,16 @@ const FEED = { 1: ['header', { 3: ['at'] }], 2: ['entities', [ENTITY]] };
 // Fixes outside this box are GPS garbage.
 const inTurin = ({ lat, lon }) => lat > 44.7 && lat < 45.5 && lon > 7.2 && lon < 8.1;
 
-/** Where the vehicles are: { at, fixes: [{ vehicle, route, lat, lon, bearing, at }] } */
+// For a vehicle that stands or creeps, GTT often sends exactly 0, 90, 180 or 270 degrees, wherever it is heading.
+const headingOf = ({ bearing }) => (bearing % 90 ? bearing : undefined);
+
+/** Where the vehicles are: { at, fixes: [{ vehicle, route, lat, lon, bearing, at }] }, with `bearing` only if it is known. */
 export function readPositions(bytes) {
   const { header, entities = [] } = parse(bytes);
   const fixes = entities
     .map((entity) => entity.position)
     .filter((p) => p?.vehicle?.id && p.place && inTurin(p.place))
-    .map((p) => ({ vehicle: p.vehicle.id, route: p.trip?.route, ...p.place, at: p.at }));
+    .map((p) => ({ vehicle: p.vehicle.id, route: p.trip?.route, ...p.place, bearing: headingOf(p.place), at: p.at }));
   return { at: header.at, fixes };
 }
 

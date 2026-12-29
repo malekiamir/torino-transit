@@ -1,18 +1,27 @@
 // GTT's published timetable. The download is a 29 MB zip that unpacks to 190 MB, but most of it repeats: 89,000 trips
-// share about 1,500 stop patterns and 9,000 sets of running times. Stored that way it takes 5 MB.
+// share about 1,500 stop patterns and 9,000 sets of running times. Stored that way it takes 6 MB, and the paths along the
+// streets less than one more.
 
+import { dayNumber, dayOf } from './clock.js';
+import { pack, Path, STEPS, unpack } from './path.js';
 import { flat } from './place.js';
 
+const FORM = 2; // of what is stored; goes up when the app needs to keep more, so that phones fetch the timetable again
+const PLANNED = 0.1; // share of the busiest day's trips; Christmas Day has 26%, and the days after the timetable's end 2%
 const MODES = { 0: 'tram', 1: 'metro', 2: 'train', 3: 'bus', 7: 'funicular' };
 
 /** Looks trips up in a stored timetable. */
 export class Timetable {
   constructor(stored) {
+    if (stored.form !== FORM) throw new Error('this timetable was stored by another version of the app');
     this.stored = stored;
     this.version = stored.version;
-    this.routes = new Map(stored.routes.map(([id, line, mode, ends]) => [id, { id, line, mode, ends }]));
-    this.stops = stored.stops.map(([name, lat, lon], id) => ({ id, name, ...flat({ lat, lon }) }));
+    this.routes = new Map(stored.routes.map(([id, line, mode, ends]) => [id, { id, line, mode, ends, suburban: id.endsWith('E') }]));
+    this.stops = stored.stops.map(([name, lat, lon, code, town, about], id) => (
+      { id, name, about, code, town: stored.towns[town], lat, lon, ...flat({ lat, lon }) }));
     this.patterns = [];
+    this.paths = [];
+    this.from = dayNumber(stored.from);
   }
 
   has(id) {
@@ -24,15 +33,46 @@ export class Timetable {
     const row = this.stored.trips[id];
     if (!row) return null;
     const [route, direction, heading, pattern, times, start] = row;
-    this.patterns[pattern] ??= this.stored.patterns[pattern].map((stop) => this.stops[stop]);
     return {
       id,
       route: this.stored.routes[route][0],
       direction,
       heading: this.stored.headings[heading],
-      stops: this.patterns[pattern],
+      pattern,
+      stops: this.pattern(pattern),
       times: this.stored.times[times].map((seconds) => start + seconds),
     };
+  }
+
+  /** The stops of the n-th pattern, in order. */
+  pattern(n) {
+    return (this.patterns[n] ??= this.stored.patterns[n].map((stop) => this.stops[stop]));
+  }
+
+  /** The way along the streets that goes with the n-th pattern: straight from stop to stop if GTT did not draw one. */
+  path(n) {
+    return (this.paths[n] ??= new Path(this.stored.paths[n] ? unpack(this.stored.paths[n]) : this.pattern(n), this.pattern(n)));
+  }
+
+  /** The numbers of the calendar's entries that include a day such as '2026-12-24'. Trips refer to them. */
+  entriesOn(day) {
+    const n = dayNumber(day) - this.from;
+    return new Set(this.stored.calendar.flatMap((days, entry) => (days[n] === '1' ? [entry] : [])));
+  }
+
+  /** Whether GTT has planned the city's lines for a day. A handful of trips have dates long after its timetable ends. */
+  covers(day) {
+    this.busy ??= this.#tripsADay();
+    return this.busy[dayNumber(day) - this.from] >= PLANNED * Math.max(...this.busy);
+  }
+
+  /** How many trips the city's lines make on every day of the calendar. */
+  #tripsADay() {
+    const { calendar, routes, trips } = this.stored;
+    const inCity = routes.map(([id, , mode]) => mode !== 'metro' && !this.routes.get(id).suburban);
+    const each = calendar.map(() => 0);
+    for (const [route, , , , , , entry] of Object.values(trips)) if (inCity[route]) each[entry]++;
+    return Array.from(calendar[0], (_, n) => each.reduce((sum, count, entry) => (calendar[entry][n] === '1' ? sum + count : sum), 0));
   }
 }
 
@@ -49,19 +89,34 @@ export async function convert(zip, version) {
     routes.push([cell(0), cell(1), MODES[cell(2)] ?? 'other', cell(3)]));
   const routeAt = new Map(routes.map(([id], n) => [id, n]));
 
+  const towns = new Numbered();
   const stops = [];
   const stopAt = new Map();
-  await table('stops.txt', ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'], (cell) => {
+  await table('stops.txt', ['stop_id', 'stop_name', 'stop_lat', 'stop_lon', 'stop_code', 'stop_desc'], (cell) => {
     stopAt.set(cell(0), stops.length);
-    stops.push([stopLabel(cell(1)), Number(cell(2)), Number(cell(3))]);
+    const code = cell(4); // the number on the sign, which stays the same from one timetable to the next
+    const place = [Number(cell(2)), Number(cell(3)), /^[1-9]\d*$/.test(code) ? Number(code) : code, towns.number('')];
+    stops.push([stopLabel(cell(1)), ...place, tidy(cell(5))]);
   });
+  if (files.has('stop_attributes.txt')) {
+    await table('stop_attributes.txt', ['stop_id', 'stop_city'], (cell) => {
+      if (stopAt.has(cell(0))) stops[stopAt.get(cell(0))][4] = towns.number(cell(1).trim());
+    });
+  }
 
+  const { from, calendar, entryOf } = await readCalendar(files, table);
   const headings = new Numbered();
   const trips = {};
+  const entries = [];
   const tripAt = new Map();
-  await table('trips.txt', ['trip_id', 'route_id', 'direction_id', 'trip_headsign'], (cell) => {
+  const shapeOf = [];
+  const nowhere = new Set(); // trips to 'NULL, NULL', which two lines have
+  await table('trips.txt', ['trip_id', 'route_id', 'direction_id', 'trip_headsign', 'service_id', 'shape_id?'], (cell) => {
     tripAt.set(cell(0), tripAt.size);
     trips[cell(0)] = [routeAt.get(cell(1)), Number(cell(2)), headings.number(tidy(cell(3)))];
+    entries.push(entryOf(cell(4)));
+    shapeOf.push(cell(5));
+    if (/^(null|\s*$)/i.test(cell(3))) nowhere.add(cell(0));
   });
 
   // The 2.7 million calls are not grouped by trip, so collect them all first.
@@ -79,6 +134,7 @@ export async function convert(zip, version) {
   const [tripOf, stopOf, orderOf, timeOf] = Object.values(calls).map((list) => list.all());
   const patterns = new Numbered();
   const times = new Numbered();
+  const shapes = []; // of each pattern, the first that one of its trips has: only 36 of them have another
   const grouped = groupBy(tripOf, tripAt.size);
   for (const [id, n] of tripAt) {
     const rows = grouped(n).sort((a, b) => orderOf[a] - orderOf[b]);
@@ -86,15 +142,73 @@ export async function convert(zip, version) {
       delete trips[id];
       continue;
     }
+    if (nowhere.has(id)) trips[id][2] = headings.number(stops[stopOf[rows.at(-1)]][0]);
     const start = timeOf[rows[0]];
     trips[id].push(
       patterns.number(Array.from(rows, (row) => stopOf[row]).join()),
       times.number(Array.from(rows, (row) => timeOf[row] - start).join()),
       start,
+      entries[n],
     );
+    shapes[trips[id][3]] ??= shapeOf[n];
   }
+  const drawn = files.has('shapes.txt') ? await readShapes(table) : new Map();
   const lists = (numbered) => numbered.values().map((joined) => joined.split(',').map(Number));
-  return { version, routes, stops, headings: headings.values(), patterns: lists(patterns), times: lists(times), trips };
+  return {
+    form: FORM, version, routes, stops, towns: towns.values(), headings: headings.values(), patterns: lists(patterns),
+    paths: shapes.map((shape) => drawn.get(shape) ?? ''), times: lists(times), from, calendar, trips,
+  };
+}
+
+const WEEK = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/**
+ * The days on which trips run. `calendar` has a text for every distinct set of days, with a 1 or 0 for each day since `from`.
+ * entryOf(service) tells which of them belongs to one of GTT's services.
+ */
+async function readCalendar(files, table) {
+  const services = new Map(); // id -> the numbers of its days
+  const daysOf = (service) => services.get(service) ?? services.set(service, new Set()).get(service);
+  if (files.has('calendar.txt')) {
+    await table('calendar.txt', ['service_id', 'start_date', 'end_date', ...WEEK], (cell) => {
+      const days = daysOf(cell(0));
+      const last = dayNumber(cell(2));
+      for (let day = dayNumber(cell(1)); day <= last; day++) if (cell(3 + ((day + 4) % 7)) === '1') days.add(day); // 1970 began on a Thursday
+    });
+  }
+  if (files.has('calendar_dates.txt')) {
+    await table('calendar_dates.txt', ['service_id', 'date', 'exception_type'], (cell) => {
+      if (cell(2) === '1') daysOf(cell(0)).add(dayNumber(cell(1)));
+      else daysOf(cell(0)).delete(dayNumber(cell(1)));
+    });
+  }
+  let [first, last] = [Infinity, -Infinity];
+  for (const days of services.values()) for (const day of days) [first, last] = [Math.min(first, day), Math.max(last, day)];
+  if (first === Infinity) throw new Error('the timetable has no calendar');
+  const calendar = new Numbered();
+  const write = (days) => Array.from({ length: last - first + 1 }, (_, n) => (days.has(first + n) ? 1 : 0)).join('');
+  const entries = new Map([...services].map(([service, days]) => [service, calendar.number(write(days))]));
+  const never = calendar.number(write(new Set()));
+  return { from: dayOf(first), calendar: calendar.values(), entryOf: (service) => entries.get(service) ?? never };
+}
+
+/** GTT's paths, packed: id -> text. */
+async function readShapes(table) {
+  const shapeAt = new Numbered();
+  const points = { shape: new WholeNumbers(), order: new WholeNumbers(), north: new WholeNumbers(), east: new WholeNumbers() };
+  await table('shapes.txt', ['shape_id', 'shape_pt_sequence', 'shape_pt_lat', 'shape_pt_lon'], (cell, number) => {
+    points.shape.push(shapeAt.number(cell(0)));
+    points.order.push(number(1));
+    points.north.push(Math.round(cell(2) * STEPS));
+    points.east.push(Math.round(cell(3) * STEPS));
+  });
+  const [shapeOf, orderOf, northOf, eastOf] = Object.values(points).map((list) => list.all());
+  const ids = shapeAt.values();
+  const grouped = groupBy(shapeOf, ids.length);
+  return new Map(ids.map((id, n) => {
+    const rows = [...grouped(n)].sort((a, b) => orderOf[a] - orderOf[b]);
+    return [id, rows.length < 2 ? '' : pack(rows.map((row) => [northOf[row], eastOf[row]]))];
+  }));
 }
 
 /** Gives every distinct text a number, in order of appearance. */
@@ -176,7 +290,8 @@ function unzip(zip, files, name) {
 
 /**
  * Calls visit(cell, number) for every row. cell(n) is the text in the n-th of the wanted columns. number(n) reads a whole
- * number there without making a text first, or a time as seconds; NaN if there is nothing.
+ * number there without making a text first, or a time as seconds; NaN if there is nothing. Columns with a question mark may
+ * be missing, and are empty then.
  */
 async function eachRow(stream, columns, visit) {
   const decoder = new TextDecoder();
@@ -208,6 +323,7 @@ async function eachRow(stream, columns, visit) {
   };
   const cell = (n) => {
     const column = wanted[n];
+    if (column < 0) return '';
     const value = decoder.decode(bytes.subarray(from[column], to[column]));
     return value.includes('""') ? value.replaceAll('""', '"') : value;
   };
@@ -241,8 +357,9 @@ async function eachRow(stream, columns, visit) {
         if (from.length > 1) visit(cell, number);
       } else {
         const names = from.map((start, n) => decoder.decode(bytes.subarray(start, to[n])));
-        wanted = columns.map((name) => names.indexOf(name));
-        if (wanted.includes(-1)) throw new Error(`the timetable has no ${columns[wanted.indexOf(-1)]}`);
+        wanted = columns.map((name) => names.indexOf(name.replace('?', '')));
+        const missing = columns.find((name, n) => wanted[n] < 0 && !name.endsWith('?'));
+        if (missing) throw new Error(`the timetable has no ${missing}`);
       }
     }
     bytes = bytes.subarray(at);
@@ -253,15 +370,16 @@ async function eachRow(stream, columns, visit) {
 
 const SMALL_WORDS = new Set(['di', 'del', 'della', 'delle', 'dei', 'degli', 'dell', 'dello', 'd', 'e', 'a', 'al', 'alla', 'da', 'in']);
 
-/** GTT shouts its names; 'PORTA NUOVA, C. VITTORIO EMANUELE II' becomes readable. */
+/** GTT shouts its names; 'PORTA NUOVA, C. VITTORIO EMANUELE II' becomes readable, and 'CITTA' GIARDINO' gets its accent. */
 export function tidy(name) {
   const text = name.trim().replace(/\s+/g, ' ');
-  return text.replace(/\p{L}+/gu, (word, at) => {
+  const readable = text.replace(/\p{L}+/gu, (word, at) => {
     const small = word.toLowerCase();
     if (/^[IVX]{2,}$/.test(word)) return word;
     if ((at > 0 && SMALL_WORDS.has(small)) || (text[at - 1] === '.' && word.length <= 3)) return small;
     return word[0].toUpperCase() + small.slice(1);
   });
+  return readable.replace(/(?<=\p{L}{2})[aeiou]'(?!\p{L})/gu, ([vowel]) => `${vowel}\u0300`.normalize('NFC')); // but not "Ca'"
 }
 
 /** 'Fermata 10 - RUBIANA' becomes 'Rubiana'. */

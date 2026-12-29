@@ -1,0 +1,59 @@
+// Tells more about a line's stops: the cards that open on the map, and the list of all stops in order.
+
+import { punctuality } from './core/board.js';
+import { byLine, clock, delayShown, delayText, el, minutes, shortHeading } from './format.js';
+import { endsOf } from './lines.js';
+
+/** What the card of a line says. `route` comes from the timetable, `stops` from core/line.js. */
+export const lineCard = (route, stops, count, openStops) => [
+  el('div', { class: 'card-head' }, el('span', { class: 'pill' }, route.line), el('strong', {}, endsOf(route))),
+  el('p', {}, stops.length ? `${stops.filter((one) => one.named).length} stops, ${onTheMap(route, count)}` : 'It does not run in the next two weeks.'),
+  stops.length ? el('div', { class: 'actions' }, el('button', { type: 'button', 'aria-haspopup': 'dialog', onclick: openStops }, 'All stops')) : null,
+];
+
+function onTheMap({ mode, suburban }, count) {
+  if (count) return `${count} ${count === 1 ? 'vehicle' : 'vehicles'} on the map now`;
+  return mode === 'metro' || suburban ? 'never seen live' : 'no vehicle on the map now';
+}
+
+/** What the card of a stop says. The lines and the next departures come from core/planner.js. */
+export const stopCard = ({ name, code, town }, { lines, next }) => [
+  el('div', { class: 'card-head' }, el('strong', {}, town && town !== 'Torino' ? `${name}, ${town}` : name)),
+  el('p', {}, `Stop ${code}${lines.size ? `: ${lines.size > 1 ? 'lines' : 'line'} ${[...lines].sort(byLine).join(', ')}` : ''}`),
+  next.length ? el('ol', { class: 'line-list' }, ...next.map(departureRow)) : el('p', {}, 'Nothing leaves here any more today.'),
+];
+
+function departureRow({ line, heading, planned, delay, at }) {
+  const off = delayShown(planned, at);
+  return el('li', {},
+    el('span', { class: 'pill' }, line),
+    el('div', {}, el('span', { class: 'ends' }, `To ${shortHeading(heading)}`),
+      el('span', { class: 'meta' }, ...(delay === null ? ['planned'] : [el('i', { class: `dot ${punctuality(delay)}` }), off ? `${delayText(off)}, planned ${clock(planned)}` : 'On time']))),
+    el('span', { class: 'figure' }, clock(at)));
+}
+
+/**
+ * All stops in order, for every way the line takes. `ways` come from core/line.js, `stopsOn(way)` gives the stops, and
+ * `choose` is called with the one that was tapped.
+ */
+export function stopList(ways, stopsOn, choose) {
+  const list = el('ol', { class: 'route' });
+  const show = (n) => list.replaceChildren(...stopsOn(ways[n]).map((stop) => stopRow(stop, null, choose)));
+  const names = ways.map((way) => {
+    const stops = stopsOn(way);
+    return `${stops[0].name} – ${stops.at(-1).name}`;
+  });
+  const field = el('select', { class: 'field', 'aria-label': 'Way', onchange: () => show(field.selectedIndex) }, ...names.map((name) => el('option', {}, name)));
+  show(0);
+  return el('div', {}, field, list);
+}
+
+/** The stops that a vehicle still has ahead, with the times it will be there if it does not catch up or fall behind. */
+export function stopsAhead({ given: { stops, times }, zero, leg = -1, delay = 0 }, choose) {
+  return el('div', {},
+    el('p', { class: 'note' }, minutes(delay) ? `If it stays ${delayText(delay)}:` : 'If it keeps to the timetable:'),
+    el('ol', { class: 'route' }, ...stops.slice(leg + 1).map((stop, n) => stopRow(stop, clock(zero + times[leg + 1 + n] + delay), choose))));
+}
+
+const stopRow = (stop, time, choose) => el('li', {}, el('button', { type: 'button', 'data-key': stop.id, onclick: () => choose(stop) },
+  el('span', {}, stop.name), time ? el('span', { class: 'figure' }, time) : null));

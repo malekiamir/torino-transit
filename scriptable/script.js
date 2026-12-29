@@ -16,7 +16,8 @@ const GTT = {
   timetable: 'https://www.gtt.to.it/open_data/gtt_gtfs.zip',
 };
 const GOING = 'gtt/vehicle_position'; // once the page asks for this, it has its timetable and works
-const MOST_LOOKS = 300; // how many a widget leaves for the app to go through: about a week's worth
+const MOST_LOOKS = 300; // how many a widget leaves for the app to go through: 4 to 7 days' worth
+const WIDGET_TIME = 10_000; // ms; iOS ends a widget that takes too long, and nobody knows exactly when
 const PIECE = 2 ** 21; // characters of base64 given to the page at a time; each four stand for three bytes
 const SLIDING = 1500; // ms in which the page slides onto the screen, with some to spare
 
@@ -97,7 +98,11 @@ async function show() {
   const load = () => within(5000, web.loadHTML(PAGE, HOME)).catch(() => {});
   await load();
   let closed = false;
-  const closing = web.present(true).then(() => (closed = true));
+  let hasClosed = () => {}; // ends the wait for the page's next wishes
+  const closing = web.present(true).then(() => {
+    closed = true;
+    hasClosed();
+  });
 
   // Nothing may run in the page while it slides in. Scriptable can shrink it to nothing then: the app works, but the
   // screen stays white. So wait, and then make sure that there is something to see.
@@ -127,12 +132,25 @@ async function show() {
     news.push(`scriptable.done(${id}, ${status}, ${JSON.stringify(version)});`);
     busy--;
   };
+  /** As many answers as fit into one piece. Every call into the page takes a moment, and a week of looks has 600 files. */
+  const nextNews = () => {
+    let code = news.shift() ?? '';
+    while (news.length && code.length + news[0].length <= PIECE) code += news.shift();
+    return code;
+  };
 
+  let patience = 0;
   while (!closed) {
-    const patience = news.length > 1 ? 0 : busy ? 50 : 4000;
-    listening ??= web.evaluateJavaScript(`${news.shift() ?? ''} scriptable.next(completion, ${patience}); 0`, true);
+    if (!listening) {
+      const code = nextNews();
+      patience = news.length ? 0 : busy ? 50 : 4000;
+      listening = web.evaluateJavaScript(`${code} scriptable.next(completion, ${patience}); 0`, true);
+    }
     try {
-      const wishes = await within(patience + 3000, Promise.race([listening, closing]));
+      const wishes = await within(patience + 3000, new Promise((resolve, reject) => {
+        hasClosed = resolve; // no Promise.race() with `closing`, which would keep all that the page ever said in memory
+        listening.then(resolve, reject);
+      }));
       if (closed) break;
       listening = null;
       misses = 0;
@@ -171,27 +189,29 @@ async function look() {
   for (const name of looks.slice(0, -2 * MOST_LOOKS)) disk.remove(saved(name));
 }
 
-/** What the app has counted over the last four weeks. See web/core/history.js. */
+/** What the app has counted: { onTime, days }. It leaves that in a file of its own, because iOS gives
+ *  a widget too little memory to go through everything. See web/core/history.js. */
 function counted() {
-  let [seen, off] = [0, 0];
-  const days = disk.listContents(folder).filter((name) => name.startsWith('seen-')).sort().slice(-28);
-  for (const day of days) {
-    try {
-      const { lines } = JSON.parse(disk.readString(saved(day)));
-      for (const [all, early, late] of Object.values(lines).flatMap(Object.values)) {
-        seen += all;
-        off += early + late;
-      }
-    } catch {} // damaged; the app skips it as well
+  try {
+    return JSON.parse(disk.readString(saved('widget.json')));
+  } catch {
+    return null; // the app has not counted anything yet
   }
-  return seen && { onTime: `${Math.round((100 * (seen - off)) / seen)}%`, days: days.length };
+}
+
+/** In 15 minutes. But iOS grants a widget only 40 to 70 looks a day, so none are spent on the hours when hardly anything runs. */
+function nextLook() {
+  const next = new Date(Date.now() + 15 * 60_000);
+  const hour = next.getHours() + next.getMinutes() / 60;
+  if (hour > 1 && hour < 4.5) next.setHours(4, 30, 0, 0);
+  return next;
 }
 
 function widget(looked) {
   const quiet = Color.dynamic(new Color('#666666'), new Color('#9c9c9c'));
   const shown = new ListWidget();
   shown.url = URLScheme.forRunningScript();
-  shown.refreshAfterDate = new Date(Date.now() + 15 * 60_000);
+  shown.refreshAfterDate = nextLook();
   const write = (text, font, colour) => {
     const line = shown.addText(text);
     line.font = font;
@@ -203,7 +223,7 @@ function widget(looked) {
   write('Torino Transit', Font.semiboldSystemFont(13), quiet);
   shown.addSpacer();
   if (figures) {
-    write(figures.onTime, Font.boldSystemFont(40));
+    write(`${Math.round(100 * figures.onTime)}%`, Font.boldSystemFont(40));
     write(`on time, ${figures.days === 1 ? 'on 1 day' : `over ${figures.days} days`}`, Font.systemFont(13));
   } else {
     write('Tap to open the app', Font.semiboldSystemFont(15));
@@ -214,11 +234,11 @@ function widget(looked) {
 }
 
 if (config.runsInWidget) {
-  const looked = await look().then(() => true, () => false);
+  const looked = await within(WIDGET_TIME, look()).then(() => true, () => false);
   Script.setWidget(widget(looked));
-} else if (config.runsWithSiri) {
-  await look();
-} else {
+} else if (config.runsInApp || config.runsFromHomeScreen) {
   await show();
+} else {
+  await look(); // started by Siri or a shortcut, where nothing can be shown
 }
 Script.complete();

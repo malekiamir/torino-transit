@@ -2,21 +2,31 @@
 
 import './location.js';
 import { addressOf } from './address.js';
+import { serviceDay } from './core/clock.js';
 import { Engine } from './core/engine.js';
+import { areasSeen } from './core/heat.js';
+import { kindsOf, lineDrawing, tripDrawing, waysOf } from './core/line.js';
+import { Planner } from './core/planner.js';
 import { files } from './files.js';
-import { apart, byLine, clock, dayTime, delayText, el, modeName, number, onDay, span } from './format.js';
-import { renderLines } from './lines.js';
-import { LiveMap } from './map.js';
+import { ago, apart, byLine, clock, dayTime, delayText, el, fill, modeName, number, onDay, percent, span } from './format.js';
+import { ENOUGH, hourChart } from './hours.js';
+import { endsOf, renderLines } from './lines.js';
+import { LiveMap, STEPS } from './map.js';
+import { lineCard, stopCard, stopList, stopsAhead } from './stations.js';
+import { Trips } from './trips.js';
 
 const LOOK_EVERY = 20_000;
+const FOLLOW_EVERY = 2000; // ms from one answer to the next question where the vehicles are; each has news every 7 seconds
+const FOLLOW_LIMIT = 5000; // ms to wait for such an answer, because the next one tells more
 const OLD_AFTER = 120; // seconds without news from GTT before saying so
 const WARN_BEFORE = 2 * 86_400; // seconds before the app has to be renewed
 
 const $ = (id) => document.getElementById(id);
-const state = { live: null, online: true, mapProblem: false, selected: null, sort: 'number', view: 'map', expires: null };
+const state = { live: null, online: true, mapProblem: false, show: 'now', cells: [], days: 0, sort: 'number', view: 'map', expires: null };
+state.chosen = {}; // on the map: a vehicle's id, one of the timetable's stops, or an area's id
 
 const map = new LiveMap($('map'), {
-  onSelect: select,
+  onChoose: ({ stop, ...other }) => choose(stop ? { ...state.chosen, stop } : other), // a stop belongs to the path that is shown
   onBackground: (loaded) => {
     state.mapProblem = !loaded;
     renderNotice();
@@ -45,8 +55,13 @@ async function convert(version) {
 }
 
 const engine = new Engine({ get, files, convert });
+const planner = new Planner(engine);
 let started = null;
-const start = () => (started ??= engine.start().catch((error) => {
+const start = () => (started ??= engine.start().then(() => {
+  const { value } = document.querySelector('input[name="show"]:checked'); // somebody may have tapped there meanwhile
+  if (value !== state.show) showOnMap({ show: value });
+  render(); // what needs no live data can be seen at once
+}).catch((error) => {
   started = null; // the next look tries again
   throw error;
 }));
@@ -58,25 +73,72 @@ async function look() {
   try {
     await start();
     await engine.catchUp();
-    state.live = await engine.look();
-    state.online = true;
-    map.show(state.live);
-    renderVehicle();
-    renderBunchButton();
-    renderFigures();
+    showLive(await engine.look());
+    map.mend();
   } catch (error) {
     console.warn(error);
     state.online = false;
   }
+  state.isWaiting = false;
   renderNotice();
+  render();
 }
+
+function showLive(live) {
+  state.live = live;
+  state.online = true;
+  map.show(live);
+  showPath();
+}
+
+let turn = 0; // the number of the latest follow(); it ends those before it
+/** Between the looks, asks again and again where the vehicles are by now, as long as they are on the screen. */
+async function follow() {
+  const mine = ++turn;
+  const isWanted = () => mine === turn && !document.hidden && state.view === 'map' && state.show === 'now';
+  while (isWanted()) {
+    await new Promise((resolve) => setTimeout(resolve, FOLLOW_EVERY));
+    if (!isWanted() || looking) continue;
+    try {
+      const live = state.live && state.online ? await engine.follow({ signal: AbortSignal.timeout(FOLLOW_LIMIT) }) : null;
+      if (!live) {
+        await refresh(); // the last look failed, or it was before GTT's new timetable came
+        continue;
+      }
+      showLive(live);
+      renderNotice();
+      if (sheet.open) updateSheet();
+      else renderCard();
+    } catch (error) {
+      console.warn('no new positions:', error); // the next look finds out whether there still is a connection
+    }
+  }
+}
+
+/** Brings everything up to date. Behind an open sheet nothing changes until it closes, so that the focus can go back there. */
+function render() {
+  if (state.view === 'trips') trips.show();
+  if (sheet.open) return void updateSheet();
+  renderCard();
+  renderBunchButton();
+  if (engine.timetable) renderFigures();
+}
+
+/** The vehicles, as long as their positions are fresh. */
+const onTheMap = () => (state.online && state.live && Date.now() / 1000 - state.live.at < OLD_AFTER ? state.live.vehicles : []);
 
 let timer;
 function wake() {
   clearInterval(timer);
-  if (document.hidden) return;
+  if (document.hidden) return void engine.history.release();
+  if (started) engine.history.load().catch((error) => console.warn('the record was not read again:', error));
+  state.isWaiting = !onTheMap().length; // until the first look has an answer or fails
+  renderNotice();
+  if (state.view === 'trips') trips.show(); // GTT may take a while to answer, and what is there may be old
+  looking?.then(refresh); // this look has slept along with the phone, so it may well fail now
   refresh();
   timer = setInterval(refresh, LOOK_EVERY);
+  follow();
 }
 document.addEventListener('visibilitychange', wake);
 wake();
@@ -96,10 +158,11 @@ function renderNotice() {
   const { live, expires } = state;
   const now = Date.now() / 1000;
   let text = '';
-  if (!live && engine.updating) text = "Getting GTT's timetable, about 30 MB. Only the first start takes this long.";
+  if (state.show !== 'now') text = noticeOnAreas();
+  else if (!live && engine.updating) text = "Getting GTT's timetable, about 30 MB. Only the first start takes this long.";
   else if (!state.online) text = live ? `No connection. Showing ${clock(live.at)}.` : "Can't reach GTT. Check the phone's connection.";
   else if (!live) text = 'Starting up…';
-  else if (now - live.at > OLD_AFTER) text = `GTT's live feed has stopped. Showing ${clock(live.at)}.`;
+  else if (now - live.at > OLD_AFTER) text = `${state.isWaiting ? 'Asking GTT again…' : "GTT's live feed has stopped."} Showing ${clock(live.at)}.`;
   else if (!live.vehicles.length) text = 'No buses or trams are reporting right now.';
   else if (!live.vehicles.some((v) => v.to)) text = 'GTT only sends positions right now, so delays are unknown.'; // seen after midnight
   else if (state.mapProblem) text = "The map background didn't load. Check the phone's connection.";
@@ -109,33 +172,97 @@ function renderNotice() {
   $('notice').hidden = !text;
 }
 
-// --- vehicle card ---
-
-function select(id) {
-  state.selected = id;
-  map.select(id);
-  renderVehicle();
+function noticeOnAreas() {
+  if (!state.cells.length) return 'Not enough seen yet. An area appears after 30 sightings.';
+  return state.mapProblem ? "The map background didn't load. Check the phone's connection." : '';
 }
 
-function renderVehicle() {
-  const card = $('vehicle');
-  const v = state.live?.vehicles.find((candidate) => candidate.id === state.selected);
-  card.hidden = !v;
-  if (!v) return;
+// --- what is chosen on the map ---
+
+function choose(chosen = {}, { zoom = false } = {}) {
+  state.chosen = chosen;
+  map.choose(chosen, { zoom });
+  showPath();
+  renderCard();
+}
+
+const chosenVehicle = () => state.live?.vehicles.find((one) => one.id === state.chosen.vehicle);
+
+let lookedUp = {};
+/** What the timetable says about a line: { route, ways, drawing }. It keeps the last one, because this takes a moment. */
+function lineOf(line) {
+  const { timetable } = engine;
+  const day = serviceDay(Date.now() / 1000);
+  if (lookedUp.timetable !== timetable || lookedUp.line !== line || lookedUp.day !== day) {
+    const ways = waysOf(timetable, line, day);
+    const route = [...timetable.routes.values()].find((one) => one.line === line);
+    lookedUp = { timetable, line, day, route, ways, drawing: lineDrawing(timetable, ways) };
+  }
+  return lookedUp;
+}
+
+/** Draws the path of the chosen vehicle's trip, or else of the chosen line. */
+function showPath(options) {
+  const v = chosenVehicle();
+  const line = v?.line ?? map.line;
+  map.showPath((v && tripDrawing(engine.timetable, v, map.whereIs(v, 1).along)) ?? (line ? lineOf(line).drawing : null), options);
+}
+
+/** The card at the bottom tells about the chosen stop, vehicle or area, or else about the chosen line. */
+function renderCard() {
+  const { stop, vehicle, area } = state.chosen;
+  const v = chosenVehicle();
+  const cell = state.cells.find((one) => one.id === area);
+  let [parts, close] = [null, () => choose()];
+  if (stop) [parts, close] = [stopCard(stop, planner.departures(stop, { now: Date.now() / 1000, live: onTheMap() })), () => choose({ vehicle })];
+  else if (v) parts = vehicleCard(v);
+  else if (cell) parts = areaCard(cell);
+  else if (map.line && state.show === 'now' && engine.timetable) [parts, close] = [chosenLineCard(), () => showOnMap({ line: null })];
+  $('card').hidden = !parts;
+  $('key').hidden = Boolean(stop || v || cell); // not for the card of a line: its areas are one tap away
+  if (parts) fill($('card'), el('button', { class: 'close', type: 'button', 'aria-label': 'Close', onclick: close }, cross()), ...parts);
+}
+
+function chosenLineCard() {
+  const { route, ways, drawing } = lineOf(map.line);
+  const live = state.live?.vehicles.filter((one) => one.line === map.line).length ?? 0;
+  const stopsOf = ({ pattern }) => engine.timetable.pattern(pattern);
+  return lineCard(route, drawing.stops, live, () => openSheet(`Line ${route.line}`, stopList(ways, stopsOf, goTo)));
+}
+
+/** Shows a stop from a list on the map. */
+function goTo(stop) {
+  sheet.close();
+  choose({ ...state.chosen, stop }, { zoom: true });
+}
+
+function vehicleCard(v) {
   const mode = modeName[v.mode] ?? 'Vehicle';
   const parts = [
     el('div', { class: 'card-head' }, el('span', { class: 'pill' }, v.line), el('strong', {}, v.to ? `To ${v.to}` : mode)),
-    el('button', { class: 'close', type: 'button', 'aria-label': 'Close', onclick: () => select(null) }, cross()),
     el('div', { class: 'state' }, el('i', { class: `dot ${v.status ?? 'none'}` }), headline(v)),
   ];
   if (v.next) {
     const wait = Math.round((v.eta - state.live.at) / 60);
     parts.push(el('p', {}, `Next stop: ${v.next}, ${wait < 1 ? 'arriving now' : `in about ${wait} min`}`));
   }
-  parts.push(el('p', {}, `${mode} ${v.id}, position from ${clock(v.fix)}`));
+  parts.push(el('p', {}, `${mode} ${v.id}, seen ${ago(v.fix)}`));
   const pair = state.live.bunches.find((b) => b.ids.includes(v.id));
   if (pair) parts.push(el('p', { class: 'alert' }, `${pairText(pair, v.id, mode)} Planned gap: ${span(pair.planned)}.`));
-  card.replaceChildren(...parts);
+  parts.push(el('div', { class: 'actions' },
+    v.trip || v.leaves ? el('button', { type: 'button', 'aria-haspopup': 'dialog', onclick: openStopsAhead }, 'Stops ahead') : null,
+    map.line ? null : el('button', { type: 'button', onclick: () => showOnMap({ line: v.line }) }, `Only line ${v.line}`)));
+  return parts;
+}
+
+function openStopsAhead() {
+  const { vehicle } = state.chosen;
+  const now = () => {
+    const v = state.live.vehicles.find((one) => one.id === vehicle);
+    return v?.given && [`To ${v.to}`, stopsAhead(v, goTo)];
+  };
+  const shown = now(); // the card may have been drawn a while ago
+  if (shown) openSheet(...shown, now);
 }
 
 function headline(v) {
@@ -152,36 +279,104 @@ function pairText({ ids: [follower, leader], gap }, id, mode) {
 
 const cross = () => $('close-sheet').firstElementChild.cloneNode(true);
 
+function areaCard(cell) {
+  const other = state.show === 'late' ? 'early' : 'late';
+  return [
+    el('div', { class: 'card-head' }, el('strong', {}, `Around ${cell.name}`)),
+    el('div', { class: 'state' }, el('i', { class: `dot ${state.show}` }), `${percent(cell[state.show])} ${state.show}`),
+    el('p', {}, `${percent(cell[other])} ${other}, ${percent(1 - cell.early - cell.late)} on time`),
+    el('p', {}, `${number(cell.seen)} sightings. This is how they ran when they passed, not where they lost or gained the time.`),
+  ];
+}
+
 // --- sheets ---
 
 const sheet = $('sheet');
-function openSheet(title, content) {
+let again = null; // gives what the open sheet should show by now, [title, content], or nothing once that is over
+
+function openSheet(title, content, later = null) {
+  again = later;
   $('sheet-title').textContent = title;
+  if (sheet.open) return fill($('sheet-body'), content);
   $('sheet-body').replaceChildren(content);
   sheet.showModal();
+  $('sheet-body').scrollTop = 0; // it is still where the last one was left
 }
+
+/** Brings an open sheet up to date, if it is one that changes. Tells whether it is. */
+function updateSheet() {
+  if (!sheet.open || !again) return false;
+  const now = again();
+  if (now) openSheet(...now, again);
+  else sheet.close(); // the vehicle has arrived, say
+  return true;
+}
+
 $('close-sheet').addEventListener('click', () => sheet.close());
+sheet.addEventListener('close', render);
 sheet.addEventListener('click', (event) => event.target === sheet && sheet.close());
 
+for (const radio of document.querySelectorAll('input[name="show"]')) radio.addEventListener('change', () => engine.timetable && showOnMap({ show: radio.value }));
+
 $('pick-line').addEventListener('click', () => {
-  const counts = new Map();
-  for (const v of state.live?.vehicles ?? []) counts.set(v.line, (counts.get(v.line) ?? 0) + 1);
-  const choose = (line) => () => {
-    $('picked-line').textContent = line ? `Line ${line}` : 'All lines';
-    select(null);
-    map.filterLine(line);
-    renderBunchButton();
-    sheet.close();
-  };
-  const option = (label, count, line) =>
-    el('button', { type: 'button', 'aria-pressed': String(map.line === line), class: line ? '' : 'wide', onclick: choose(line) },
-      label, line ? el('small', {}, `${count} live`) : null);
-  openSheet('Choose a line', el('div', { class: 'line-grid' },
-    option('All lines', 0, null),
-    ...[...counts.keys()].sort(byLine).map((line) => option(line, counts.get(line), line))));
+  if (!engine.timetable) return;
+  const details = new Map(); // line -> what to say about it
+  if (state.show === 'now') {
+    const counts = Map.groupBy(state.live?.vehicles ?? [], (v) => v.line);
+    for (const [line, vehicles] of counts) details.set(line, `${vehicles.length} live`);
+  } else {
+    for (const line of engine.figures().lines) if (line.seen >= ENOUGH) details.set(line.line, `${percent(line[state.show])} ${state.show}`);
+  }
+  const option = (label, detail, chosen, kind, choice) =>
+    el('button', { type: 'button', 'aria-pressed': String(chosen), class: kind, onclick: () => (sheet.close(), showOnMap(choice)) }, label, detail ? el('small', {}, detail) : null);
+  const lineOption = (line) => option(line, details.get(line), map.line === line, '', { line });
+  // The rest have no vehicle to show, but a path and stops. The metro and the lines in town come before the suburban ones.
+  const rest = state.show === 'now' ? [...engine.timetable.routes.values()].filter((route) => !details.has(route.line)) : [];
+  const isShort = state.show !== 'now' && engine.figures().lines.some((line) => line.seen < ENOUGH);
+  rest.sort((a, b) => (b.mode === 'metro') - (a.mode === 'metro') || a.suburban - b.suburban || byLine(a.line, b.line));
+  openSheet('Which line?', el('div', {},
+    el('div', { class: 'line-grid' }, option('All lines', null, !map.line, 'wide', { line: null }), ...[...details.keys()].sort(byLine).map(lineOption)),
+    rest.length ? el('p', { class: 'note' }, 'No vehicle on the map now, only the path and stops:') : null,
+    isShort ? el('p', { class: 'note' }, `The other lines have not been seen ${ENOUGH} times yet.`) : null,
+    rest.length ? el('div', { class: 'line-grid' }, ...rest.map(({ line }) => lineOption(line))) : null));
 });
 
-const shownBunches = () => (state.live?.bunches ?? []).filter((b) => !map.line || b.line === map.line);
+/** Vehicles as they run now, or areas by how often vehicles ran late or early there; of all lines, or of one. */
+async function showOnMap({ show = state.show, line = map.line }) {
+  const another = line && line !== map.line;
+  state.show = show;
+  state.cells = [];
+  $('picked-line').textContent = line ? `Line ${line}` : 'All lines';
+  document.querySelector(`input[name="show"][value="${show}"]`).checked = true;
+  map.filterLine(line);
+  choose();
+  if (another) showPath({ fit: true });
+  if (show === 'now') {
+    map.showAreas(null);
+    follow();
+  } else {
+    const { routes } = engine.timetable;
+    const wanted = line && new Set([...routes.values()].filter((route) => route.line === line).map((route) => route.id));
+    const days = await engine.history.sightings();
+    const cells = areasSeen(days, engine.timetable, wanted, ENOUGH);
+    if (state.show !== show || map.line !== line) return; // something else was chosen meanwhile
+    state.cells = cells;
+    state.days = days.filter(({ lines }) => Object.keys(lines).length).length;
+    map.showAreas(cells, show);
+  }
+  $('marker-colours').hidden = show !== 'now';
+  $('often').hidden = show === 'now';
+  $('often-what').textContent = `How many ran over ${show === 'early' ? '1 min early' : '5 min late'}, seen on ${state.days < 20 ? 'only ' : ''}${state.days} ${state.days === 1 ? 'day' : 'days'}`;
+  $('often-steps').replaceChildren(...(show === 'now' ? [] : [...STEPS[show], null]).map((to, n) => {
+    const box = el('i', {});
+    box.style.background = `var(--${show}-${n + 1})`;
+    return el('li', {}, box, to && el('span', {}, percent(to)));
+  }));
+  renderBunchButton();
+  renderNotice();
+}
+
+const shownBunches = () => (state.show === 'now' ? state.live?.bunches ?? [] : []).filter((b) => !map.line || b.line === map.line);
 
 function renderBunchButton() {
   const count = shownBunches().length;
@@ -196,9 +391,7 @@ $('show-bunches').addEventListener('click', () => {
       type: 'button',
       onclick: () => {
         sheet.close();
-        state.selected = b.ids[0];
-        map.select(b.ids[0], { zoom: true });
-        renderVehicle();
+        choose({ vehicle: b.ids[0] }, { zoom: true });
       },
     },
     el('span', { class: 'pill' }, b.line),
@@ -206,10 +399,30 @@ $('show-bunches').addEventListener('click', () => {
   openSheet('Running too close together', el('ul', { class: 'bunch-list' }, ...rows));
 });
 
+// --- trips ---
+
+const trips = new Trips({ engine, planner, files, live: onTheMap, isWaiting: () => state.isWaiting, sheet: { open: openSheet, update: updateSheet, close: () => sheet.close() } });
+
 // --- lines and about ---
 
+/** Opens the figures by hour of a line, or of all together. */
+function openHours(line) {
+  const toMap = (show) => () => {
+    sheet.close();
+    openView('map');
+    showOnMap({ show, line: line?.line ?? null });
+  };
+  const planned = line ? kindsOf(engine.timetable, line.line, serviceDay(Date.now() / 1000)) : undefined;
+  openSheet(line ? `Line ${line.line}` : 'All lines', el('div', {},
+    line ? el('p', {}, endsOf(line)) : null,
+    hourChart(engine.history.byHour(line?.id), planned),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', onclick: toMap('late') }, line ? 'Where it runs late' : 'Where they run late'),
+      el('button', { type: 'button', onclick: toMap('now') }, 'On the map now'))));
+}
+
 function renderFigures() {
-  if (state.view === 'lines') renderLines(engine.figures(), state.sort);
+  if (state.view === 'lines') renderLines(engine.figures(), state.sort, openHours);
   if (state.view === 'about') renderSeen();
 }
 
@@ -220,24 +433,41 @@ for (const radio of document.querySelectorAll('input[name="sort"]')) {
   });
 }
 
-function renderSeen() {
+async function renderSeen() {
   const { looks, network, since } = engine.timetable ? engine.figures() : {};
+  const { hours, gap } = looks ? (await engine.history.watch(Date.now() / 1000)) ?? {} : {};
   $('seen').replaceChildren(
-    el('strong', {}, looks ? `${number(network.seen)} sightings in ${number(looks)} ${looks === 1 ? 'look' : 'looks'}` : 'Nothing counted yet'),
+    el('strong', {}, looks ? `${number(network.seen)} sightings` : 'Nothing counted yet'),
     el('p', {}, looks ? `Since ${onDay(since)}, by this phone alone.` : 'The app starts as soon as it sees vehicles with a known delay.'),
+    gap ? el('p', {}, `It noted delays in ${hours} of the last 24 hours. The longest gap was ${gap < 5400 ? span(gap) : `${Math.round(gap / 3600)} hours`}.`) : '',
     state.expires ? el('p', {}, `The app works until ${dayTime(state.expires)}. Renew it from your computer before then.`) : '',
   );
 }
 
 // --- tabs ---
 
+function openView(view) {
+  state.view = view;
+  document.querySelector('.tabs [aria-current]').removeAttribute('aria-current');
+  document.querySelector(`.tabs [data-view="${view}"]`).setAttribute('aria-current', 'page');
+  for (const one of ['map', 'trips', 'lines', 'about']) $(`${one}-view`).hidden = one !== view;
+  if (view === 'map') {
+    map.resize();
+    follow();
+  }
+  if (view === 'trips') trips.show();
+  if (engine.timetable) renderFigures();
+}
+
+// The app opens with the tab that was used last. About is not one to come back to.
+const LAST_TAB = 'tab.json';
+let isTouched = false;
 for (const tab of document.querySelectorAll('.tabs button')) {
   tab.addEventListener('click', () => {
-    state.view = tab.dataset.view;
-    document.querySelector('.tabs [aria-current]').removeAttribute('aria-current');
-    tab.setAttribute('aria-current', 'page');
-    for (const view of ['map', 'lines', 'about']) $(`${view}-view`).hidden = view !== state.view;
-    if (state.view === 'map') map.map.resize();
-    if (engine.timetable) renderFigures();
+    const { view } = tab.dataset;
+    isTouched = true;
+    openView(view);
+    if (view !== 'about') files.write(LAST_TAB, JSON.stringify(view)).catch((error) => console.warn('this tab was not remembered:', error));
   });
 }
+files.read(LAST_TAB).then((text) => text && !isTouched && openView(JSON.parse(text))).catch((error) => console.warn('no earlier tab:', error));

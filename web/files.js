@@ -15,7 +15,9 @@ export const files = {
   /** The text of a file, or null if there is none. */
   read: async (name) => {
     const reply = await get(name);
-    return reply.ok ? reply.text() : null;
+    if (reply.status === 404) return null;
+    if (!reply.ok) throw new Error(`${name}: ${reply.status}`);
+    return reply.text();
   },
   bytes: async (name) => new Uint8Array(await (await get(name)).arrayBuffer()),
   write: (name, text) => change('PUT', name, text),

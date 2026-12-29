@@ -33,7 +33,7 @@ const from = Date.now(); await until(() => $("#notice").hidden); const took = Da
 const saved = async () => (await (await fetch("saved/")).json()).join(", ");'
 
 try timetable '[0-9]{5} trips' "const from = Date.now(); const worker = new Worker('core/convert-worker.js', { type: 'module' });
-  worker.postMessage({ address: new URL('gtt/timetable', document.baseURI).href, version: 'trial' });
+  const zip = await (await fetch('gtt/timetable')).arrayBuffer(); worker.postMessage({ zip, version: 'trial' }, [zip]);
   const { text, error } = await new Promise((done) => { worker.onmessage = (event) => done(event.data); worker.onerror = (event) => done({ error: event.message }); });
   return error ?? \`\${Object.keys(JSON.parse(text).trips).length} trips converted in \${Date.now() - from} ms\`;"
 try start 'notice: none, secure: true' "$wait
@@ -45,7 +45,7 @@ try location 'blue dot: true' "$wait await until(() => \$('.maplibregl-ctrl-geol
 export SIMCTL_CHILD_LOOK=1 # look once as if in the background, then see whether the next start has counted it
 try background 'look-.*vehicle_position' "return (await (await fetch('saved/')).json()).join(', ');"
 unset SIMCTL_CHILD_LOOK
-try about 'files: seen-[0-9-]*.json$' "$wait \$('[data-view=about]').click(); await sleep(1);
+try about 'files: .*seen-[0-9-]*.json' "$wait \$('[data-view=about]').click(); await sleep(1);
   return \`\${\$('#seen').innerText.replaceAll('\\n', ' ')} files: \${await saved()}\`;"
 xcrun simctl ui "$phone" appearance dark
 try dark 'dark' "$wait await sleep(6); return 'dark';"

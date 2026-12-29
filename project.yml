@@ -20,7 +20,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [look]
-        NSLocationWhenInUseUsageDescription: Shows where you are on the map.
+        NSLocationWhenInUseUsageDescription: Shows where you are on the map and finds trips from there.
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.torinotransit
       SWIFT_VERSION: "5.0"

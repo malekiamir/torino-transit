@@ -49,10 +49,10 @@ final class Pages: NSObject, WKURLSchemeHandler {
             let file = web.appending(path: path)
             let type = Self.types[file.pathExtension] ?? "application/octet-stream"
             return (200, ["Content-Type": type], try Data(contentsOf: file))
-        } catch is URLError {
-            return (502, [:], Data())
-        } catch {
+        } catch CocoaError.fileReadNoSuchFile {
             return (404, [:], Data())
+        } catch {
+            return (502, [:], Data()) // the page must not take this for a file that does not exist
         }
     }
 }

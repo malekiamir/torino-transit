@@ -25,20 +25,61 @@
         <p id="notice" class="notice" role="status">Starting up…</p>
       </div>
       <div class="map-bottom">
-        <ul class="legend glass" aria-label="Marker colours">
-          <li><i class="dot early"></i>Early</li>
-          <li><i class="dot ontime"></i>On time</li>
-          <li><i class="dot late"></i>Late</li>
-          <li><i class="dot none"></i>Waiting or unknown</li>
+        <div id="key" class="glass key">
+          <div class="segmented" role="radiogroup" aria-label="Show on the map">
+            <label><input type="radio" name="show" value="now" checked><span>Now</span></label>
+            <label><input type="radio" name="show" value="late"><span>Often late</span></label>
+            <label><input type="radio" name="show" value="early"><span>Often early</span></label>
+          </div>
+          <div id="often" class="colours" hidden>
+            <p id="often-what"></p>
+            <ol id="often-steps" class="scale" aria-label="Area colours, from seldom to often"></ol>
+          </div>
+          <ul id="marker-colours" class="legend colours" aria-label="Marker colours">
+            <li><i class="dot early"></i>Early</li>
+            <li><i class="dot ontime"></i>On time</li>
+            <li><i class="dot late"></i>Late</li>
+            <li><i class="dot none"></i>Waiting or unknown</li>
+          </ul>
+        </div>
+        <div id="card" class="card" role="region" aria-label="What is chosen" hidden></div>
+      </div>
+    </section>
+
+    <section id="trips-view" class="view scroll" aria-labelledby="trips-title" hidden>
+      <div class="page">
+        <div class="trip-head">
+          <h1 id="trips-title">Trips</h1>
+          <button id="trip-back" class="round" type="button" aria-label="Way back, leaving now" aria-pressed="false" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19V5M4.5 8.5 8 5l3.5 3.5M16 5v14M12.5 15.5 16 19l3.5-3.5"/></svg>
+          </button>
+        </div>
+        <p id="trips-note" class="note"></p>
+        <div id="trip-form">
+        <ul class="card static bunch-list where">
+          <li><button id="trip-from" type="button" aria-haspopup="dialog"><span class="meta">From</span><strong></strong></button></li>
+          <li><button id="trip-to" type="button" aria-haspopup="dialog"><span class="meta">To</span><strong></strong></button></li>
         </ul>
-        <div id="vehicle" class="card" role="region" aria-label="Selected vehicle" hidden></div>
+        <div class="list-tools when">
+          <div id="trip-when" class="segmented" role="radiogroup" aria-label="When">
+            <label><input type="radio" name="when" value="now" checked><span>Leave now</span></label>
+            <label><input type="radio" name="when" value="by"><span>Arrive by</span></label>
+          </div>
+          <span>
+            <select id="trip-day" class="field" aria-label="Day"></select>
+            <input id="trip-by" class="field" type="time" required aria-label="Arrive by">
+          </span>
+        </div>
+        </div>
+        <p id="trip-said" role="status"></p>
+        <div id="trip-answer"></div>
       </div>
     </section>
 
     <section id="lines-view" class="view scroll" aria-labelledby="lines-title" hidden>
       <div class="page">
         <h1 id="lines-title">Lines</h1>
-        <p id="lines-note" class="note"></p>
+        <p id="lines-note" class="note">The app is still starting up.</p>
         <div id="lines-body" hidden>
           <dl id="tiles" class="tiles"></dl>
           <div class="list-tools">
@@ -60,25 +101,55 @@
     <section id="about-view" class="view scroll" aria-labelledby="about-title" hidden>
       <div class="page">
         <h1 id="about-title">About</h1>
-        <div id="seen" class="card static" role="status"></div>
+        <div id="seen" class="card static" role="status"><p>The app is still starting up.</p></div>
         <h2>How it works</h2>
         <p>The app reads GTT's live feed straight from this phone, with no server in between. It compares each vehicle's
           GPS position with the timetable to tell how late it runs.</p>
         <p>GTT's own arrival estimates are not used. They run on with the clock when a vehicle is held up, so delays
           look smaller than they are.</p>
         <p>On time means from 1 minute early to 5 minutes late.</p>
+        <h2>The map</h2>
+        <p>The map asks GTT every two seconds where the vehicles are. Each one has news about every 7 seconds, which is
+          then 8 to 16 seconds old. In between, its marker moves on along its path as fast as the vehicle last went, but
+          not past the next stop. So a marker can be a little ahead of its vehicle or behind it.</p>
+        <p>An open map takes about 1 MB of data a minute by day, and less in the evening.</p>
+        <p>The tip of a marker points the way its vehicle goes, or will go when it leaves the terminus. Without a tip,
+          nobody knows yet.</p>
+        <p>Tap a vehicle to see the path of its trip and the stops ahead. The button at the top shows one line alone,
+          with its path and stops. Tap a stop to see what leaves there next.</p>
+        <p>“Often late” and “Often early” colour the areas in which this phone has seen vehicles at least 30 times. An
+          area is 450 metres wide, or 900 as long as the phone has seen too little. The colour tells how vehicles ran
+          when they passed, not where they lost or gained the time.</p>
         <h2>The figures per line</h2>
-        <p>GTT keeps no history, so the app keeps its own. It looks every 20 seconds while it is open, <span
-          id="while-closed">and now and then when iOS lets it in the background</span>. A trip counts once every ten
-          minutes.</p>
+        <p>GTT does not publish how late each line ran, so the app keeps its own record. It notes the delays every 20
+          seconds while it is open, <span id="while-closed">and now and then when iOS lets it in the background</span>. A trip counts
+          once every ten minutes. Only the last 28 days on which it looked count.</p>
+        <h2>Trips</h2>
+        <p>The app looks up how early or late a line ran around that stop and hour, on the same kind of day. It then
+          plays your trip through hundreds of times, with vehicles that run as well or as badly as it has seen, and
+          always takes the first that comes.</p>
+        <p>The best choice is the way that lets you set out last and still be there in time 9 times out of 10. If you
+          leave now, it is the one that gets you there first 9 times out of 10. “Usually” is the middle: half of the
+          time you are there earlier, and half of the time later.</p>
+        <p>These odds count what this phone has seen. They are not a promise: nobody knows about tomorrow's snow or
+          strike.</p>
+        <p>“9 times out of 10” appears when the vehicles are already on their way, or when this phone has seen those very
+          lines often enough around that hour. Until then the app goes by the other lines and says “probably”.</p>
+        <p>Neighbourhoods are ranked by how long it usually takes, not by how sure it is. Tap one to see that.</p>
+        <p>Walks are guessed: 4.5 km/h, along streets a quarter longer than the straight line.</p>
         <h2>What is missing</h2>
-        <p>The metro and the suburban lines never appear in GTT's live feed. Some city trips don't either, and GTT does
-          not say whether those ran.</p>
+        <p>The metro and the suburban lines never appear in GTT's live feed. Trips count on the metro to be on time, and
+          on the suburban lines to be as late as those in the city. Some city trips don't appear either, and GTT does
+          not say whether those ran. The app assumes that every planned trip does.</p>
         <h2>Credits</h2>
         <p>Data source: GTT S.p.A. – Gruppo Torinese Trasporti,
           <a href="https://www.gtt.to.it" target="_blank" rel="noopener">www.gtt.to.it</a>. Used for non-commercial
           purposes. This app is not made or endorsed by GTT.</p>
         <p>Map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap.</p>
+        <p>Neighbourhoods: Città di Torino,
+          <a href="https://aperto.comune.torino.it/dataset/quartieri" target="_blank" rel="noopener">quartieri</a>,
+          <a href="https://creativecommons.org/licenses/by/4.0/deed.en" target="_blank" rel="noopener">CC BY 4.0</a>,
+          simplified. The city has nothing to do with this app.</p>
       </div>
     </section>
   </main>
@@ -87,6 +158,10 @@
     <button type="button" data-view="map" aria-current="page">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
       Map
+    </button>
+    <button type="button" data-view="trips">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="5.5" r="2"/><path d="M8 18.5h6.5a3.25 3.25 0 0 0 0-6.5h-5a3.25 3.25 0 0 1 0-6.5H16"/></svg>
+      Trips
     </button>
     <button type="button" data-view="lines">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h11M4 12h16M4 17.5h8"/></svg>

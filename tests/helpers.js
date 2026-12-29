@@ -16,18 +16,23 @@ const east = Array.from({ length: LAST + 1 }, (_, n) => n);
 const minutes = east.map((n) => n * 60);
 const ten = 10 * 3600;
 export const stored = (more = {}) => ({
+  form: 2,
   version: 'v1',
   routes: [['4U', '4', 'tram', 'Ovest - Est'], ['9U', '9', 'bus', 'Giro']],
-  stops: [...east.map((n) => [`Stop ${n}`, along(n).lat, along(n).lon]), ['Corner', 45.08, along(5).lon]],
+  stops: [...east.map((n) => [`Stop ${n}`, along(n).lat, along(n).lon, 100 + n, 0, '']), ['Corner', 45.08, along(5).lon, 111, 0, 'Up north']],
+  towns: ['Torino'],
   headings: ['Est', 'Ovest', 'Giro'],
   patterns: [east, east.toReversed(), [0, 5, 11, 0]],
+  paths: ['', '', ''], // straight from stop to stop
   times: [minutes, [0, 300, 700, 1200]],
+  from: '2026-12-14', // a Monday
+  calendar: ['1111100'.repeat(3), '0000011'.repeat(3)], // Monday to Friday, and weekends
   trips: {
-    A: [0, 0, 0, 0, 0, ten], // east at 10:00
-    B: [0, 0, 0, 0, 0, ten + 600], // east at 10:10
-    C: [0, 0, 0, 0, 0, ten + 780], // east at 10:13, planned close behind B
-    W: [0, 1, 1, 1, 0, ten + 1200], // back west at 10:20
-    L: [1, 0, 2, 2, 1, ten], // line 9, a loop
+    A: [0, 0, 0, 0, 0, ten, 0], // east at 10:00
+    B: [0, 0, 0, 0, 0, ten + 600, 0], // east at 10:10
+    C: [0, 0, 0, 0, 0, ten + 780, 0], // east at 10:13, planned close behind B
+    W: [0, 1, 1, 1, 0, ten + 1200, 0], // back west at 10:20
+    L: [1, 0, 2, 2, 1, ten, 0], // line 9, a loop
   },
   ...more,
 });
@@ -90,7 +95,8 @@ export function zip(files, { packed = true } = {}) {
     const data = packed ? deflateRawSync(raw) : raw;
     const about = [...u16(20), ...u16(0), ...u16(packed ? 8 : 0), ...u32(0), ...u32(0), ...u32(data.length), ...u32(raw.length), ...u16(name.length)];
     contents.push(...u32(0x02014b50), ...u16(20), ...about, ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(body.length), ...Buffer.from(name));
-    body.push(...u32(0x04034b50), ...about, ...u16(0), ...Buffer.from(name), ...data);
+    body.push(...u32(0x04034b50), ...about, ...u16(0), ...Buffer.from(name));
+    for (const byte of data) body.push(byte); // too many to pass at once
   }
   const count = Object.keys(files).length;
   const end = [...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(count), ...u16(count), ...u32(contents.length), ...u32(body.length), ...u16(0)];

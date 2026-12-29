@@ -1,7 +1,8 @@
 # Torino Transit for the iPhone
 
-A live map of GTT's buses and trams in Turin that shows how late or early each one really is, and which ones are
-bunched. The phone does all the work by itself, without a computer, a server or an account.
+A live map of GTT's buses and trams in Turin. They move as they do in the streets, and each one shows which way it goes and
+how late or early it really is. The app also learns how the lines usually run, and tells you when to be at the stop. The
+phone does all the work by itself, without a computer, a server or an account.
 
 It talks to GTT, to OpenFreeMap for the map, and once to unpkg.com for the library that draws the map.
 
@@ -14,8 +15,9 @@ Store.
 2. On the phone, download `TorinoTransit.scriptable` from this repository's **Releases**. Safari keeps it under Downloads.
 3. Open the file, tap the Share button, choose **Scriptable** and tap **Add to My Scripts**. The file itself may look
    white; that is only its preview.
-4. In Scriptable, tap **Torino Transit**. The first start takes a little longer, because the phone fetches GTT's
-   timetable (29 MB).
+4. In Scriptable, start **Torino Transit** with the small play symbol next to its name. A tap on the name can do the same:
+   see **Script Tap Action** in Scriptable's settings. The first start takes a little longer, because the phone fetches
+   GTT's timetable (29 MB).
 
 To install a newer version, delete the script in Scriptable first. The figures it has collected are kept apart from the
 script.
@@ -26,6 +28,37 @@ Add a Scriptable widget to the Home Screen, hold it, choose **Edit Widget** and 
 
 The widget shows the share of vehicles that ran on time, and a tap on it opens the app. Each time iOS refreshes it, the
 phone also takes a look at the city, so the figures cover hours in which the app is closed.
+
+iOS grants a widget 40 to 70 refreshes a day if it is seen often, so put it on the first page of the Home Screen. The
+**About** tab tells in how many of the last 24 hours the phone has noted delays. It is never all 24, because the widget rests
+from 1:00 to 4:30.
+
+## What the map shows
+
+- Every marker moves along with its vehicle, and its tip points the way that goes. The colour tells whether it is early, on
+  time or late.
+- Tap a vehicle to see the path of its trip, and the stops ahead with the times it will be there.
+- The button at the top shows one line alone, with its path and all its stops. That also works for the metro and the suburban
+  lines, whose vehicles GTT never shows.
+- Tap a stop on a path to see what leaves there next, live delays included.
+- **Often late** and **Often early** show how often vehicles ran late or early in each part of the city, for all lines or for
+  one.
+- An open map takes about 1 MB of data a minute by day, and less in the evening.
+
+## What it learns
+
+Each time the phone looks, it notes for every vehicle the line, the stop it has passed and its exact delay, about 200 KB a
+day. From the last 28 days on which it looked it works out:
+
+- how punctual every line is, by hour and kind of day
+- where in the city vehicles run late or early
+- when to be at the stop for a trip, how likely you are to catch the change, and by when you are there 9 times out of 10
+- which neighbourhoods get to a place, such as your work, fastest
+
+Fair figures take about four weeks. A line that was not seen often enough around the wanted hour is judged by the others,
+and the app says so. Until the phone has seen an hour at all, it goes by a rule of thumb from two recorded evenings and calls
+the result a guess, unless the vehicles are already on their way. Workdays in the Christmas holidays are a kind of day of
+their own, because the streets are empty then.
 
 ## Make the file
 
@@ -48,7 +81,42 @@ for 92% of the vehicles, and within two minutes for 99%.
 | Late | more than 5 minutes late |
 | Bunched | less than a quarter of the planned gap behind the one in front, and at most 3 minutes |
 
-When GTT publishes a new timetable, the phone fetches it by itself.
+GTT drops a trip from its feed a minute before the planned end, however late it is. The app goes on following the vehicles
+it has seen before. After a break it leaves those near the end of their trips out of the figures for 12 minutes, because the
+late ones would be missing: on a recorded evening, 2% of those it saw there were late, and in truth 6%.
+
+The marker's tip follows the path of the trip, which is part of GTT's timetable. On two recorded evenings that was right to
+within 30 degrees for 87% of the vehicles under way, and the heading that GTT sends for 78%. For a vehicle without a trip the
+app goes by how it last moved.
+
+The phone fetches a new timetable by itself when vehicles drive trips it does not know. If the one it has is more than a week
+old or about to end, it asks GTT once an hour whether there is another.
+
+## How live the map is
+
+The map asks GTT for new positions two seconds after each answer. More often would hardly help: every vehicle reports about
+every 7 seconds, and what arrives is 8 to 16 seconds old. So the marker goes on along the path of its trip, as fast as the
+vehicle last went, but no further than its next stop. If it went too far, it waits for the vehicle.
+
+On a recorded evening half of the markers were then less than 35 metres from their vehicle, and 9 out of 10 less than 115.
+With a look every 20 seconds and nothing in between, as in version 1.2, half of them were over 110 metres off. That counts the
+vehicles on the path of a known trip, about 5 out of 6. The others only glide to each new position.
+
+Which trip a vehicle is on, and how late it runs, is worked out anew every 20 seconds.
+
+## How a trip is worked out
+
+The app looks for ways with one change at most. It plays each one through 361 times. Every vehicle gets a delay that was
+really seen on its line, around that stop and hour and on the same kind of day, or its live delay if it is on its way. You
+always take the first vehicle that comes. The advice is the latest minute to be at the stop that still gets you there in
+time 9 times out of 10, and also early enough for the vehicle it names if that leaves ahead of time.
+
+It never tells you to come after the planned time because a line is usually late. Walks are guessed from the distance.
+
+In a simulated city, where every delay is known, people who followed the advice were in time 95% of the time. With the
+timetable alone it was about half of the time. Two evenings of the Christmas holidays were recorded and then played with
+made-up passengers: 94% of them were in time, and 96% caught the vehicle that the app had named. A rush hour has not been
+tried yet.
 
 ## What it cannot show
 
@@ -57,6 +125,10 @@ When GTT publishes a new timetable, the phone fetches it by itself.
   delays, and says so.
 - The figures for a line come only from the moments the phone looked: while the app is open, and whenever iOS refreshes
   the widget.
+- GTT does not say when a trip is dropped, so the advice assumes that every planned trip runs.
+- The metro counts as punctual. GTT's timetable of 24 December 2026 left it out from Tuesday to Thursday once the holidays were
+  over, and that of 29 December had it again. If it goes missing once more, the app uses the metro times of the nearest day of
+  the same kind.
 
 ## For developers
 
@@ -67,7 +139,7 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 
 | Folder | Holds |
 |---|---|
-| `web/core/` | reading GTT's data, placing vehicles, bunching, the phone's own record |
+| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, finding and judging trips |
 | `web/` | the screens |
 | `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, draws the widget |
 | `ios/` | the same job in an app of its own |
@@ -85,4 +157,6 @@ On GitHub, **Actions** offers two workflows. Both run on Macs, whose minutes cos
 
 Data source: GTT S.p.A. – Gruppo Torinese Trasporti, [www.gtt.to.it](https://www.gtt.to.it), for non-commercial use only.
 This project is not made or endorsed by GTT. Map by [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data from
-[OpenStreetMap](https://www.openstreetmap.org/copyright), drawn with [MapLibre](https://maplibre.org).
+[OpenStreetMap](https://www.openstreetmap.org/copyright), drawn with [MapLibre](https://maplibre.org). Neighbourhoods:
+Città di Torino, [quartieri](https://aperto.comune.torino.it/dataset/quartieri),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), simplified with `make-neighbourhoods.mjs`.

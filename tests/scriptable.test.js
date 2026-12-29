@@ -22,8 +22,8 @@ const quick = (then, ms) => setTimeout(then, ms / 100);
  * Runs the script in a pretend Scriptable until `page` is through. `page` plays the app's code on the web page, `gtt` says
  * what GTT answers, by the end of the address, and `files` is what the phone keeps.
  */
-async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files = new Map(), config = {}, location }) {
-  const seen = { files, asked: [], opened: [], said: [], loads: 0, atOnce: 0, late: 0, widget: null, completed: false };
+async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files = new Map(), config = { runsInApp: true }, location, now }) {
+  const seen = { files, asked: [], opened: [], said: [], loads: 0, calls: 0, atOnce: 0, late: 0, widget: null, completed: false };
   let window, view, close;
   class WebView {
     async loadHTML(html, address) {
@@ -41,6 +41,7 @@ async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files =
     }
     evaluateJavaScript(code, useCallback) {
       assert.ok(!this.sliding, 'nothing may run in the page while it slides in: that can leave the screen white');
+      seen.calls++;
       if (!useCallback) {
         seen.late = 1;
         return Promise.resolve(this.gone ? 'undefined' : new Function('scriptable', `return ${code}`)(window.scriptable));
@@ -99,6 +100,7 @@ async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files =
     Location: { current: async () => location() }, Safari: { open: (url) => seen.opened.push(url) },
     URLScheme: { forRunningScript: () => 'scriptable:///run/Torino%20Transit' }, config,
     Script: { setWidget: (widget) => (seen.widget = widget), complete: () => (seen.completed = true) },
+    Date: now ? class extends Date { constructor(...what) { super(...(what.length ? what : [now])); } static now = () => now.getTime(); } : Date,
     console: { warn: (text) => (seen.warnings ??= []).push(text), error: (text) => (seen.warnings ??= []).push(text) },
   };
   const script = new AsyncFunction(...Object.keys(globals), SCRIPT)(...Object.values(globals));
@@ -147,6 +149,18 @@ test("passes GTT's feeds through unharmed, also big ones, and tells the timetabl
     },
   });
   assert.deepEqual(asked, ['vehicle_position.aspx', 'gtt_gtfs.zip bytes=0-0', 'gtt_gtfs.zip']);
+});
+
+test('many small files travel together, because every call into the page takes a moment', async () => {
+  const many = new Map(Array.from({ length: 200 }, (_, n) => [`look-${n}`, `content ${n}`]));
+  const { calls } = await scriptable({
+    files: many,
+    page: async ({ fetch }) => {
+      const texts = await Promise.all([...many.keys()].map(async (name) => (await fetch(`saved/${name}`)).text()));
+      assert.deepEqual(texts, [...many.values()]);
+    },
+  });
+  assert.ok(calls < 20, `${calls} calls`);
 });
 
 test('a slow answer holds up nothing else, and giving up on it is possible', async () => {
@@ -290,16 +304,32 @@ const feeds = { 'vehicle_position.aspx': async () => ({ body: 'positions' }), 't
 const names = (files) => [...files.keys()].map((name) => name.replace(/\d{10}/, 'time'));
 
 test('the widget looks at the city, keeps what it saw for the app, and shows the share on time', async () => {
-  const days = new Map([
-    ['seen-2026-12-23.json', JSON.stringify({ looks: 9, lines: { '4U': { 8: [10, 1, 1, 0], 9: [10, 0, 2, 1] } } })],
-    ['seen-2026-12-24.json', JSON.stringify({ looks: 1, lines: { '9U': { 8: [20, 5, 1, 0] } } })],
-    ['seen-2026-12-25.json', '{"looks": 1, "li'],
-  ]);
-  const { files, widget, completed } = await scriptable({ gtt: feeds, files: days, config: { runsInWidget: true } });
-  assert.deepEqual(names(files).slice(3), ['look-time-vehicle_position', 'look-time-trip_update']);
+  const kept = new Map([['widget.json', '{"onTime":0.7512,"days":3}']]);
+  const { files, widget, completed } = await scriptable({ gtt: feeds, files: kept, config: { runsInWidget: true } });
+  assert.deepEqual(names(files).slice(1), ['look-time-vehicle_position', 'look-time-trip_update']);
   assert.deepEqual(widget.lines.slice(1, 3), ['75%', 'on time, over 3 days']);
   assert.match(widget.lines[3], /^Looked at \d\d:\d\d$/);
   assert.ok(widget.url && widget.refreshAfterDate > new Date() && completed);
+});
+
+test('the widget does not wait for a slow GTT longer than iOS lets it', async () => {
+  const never = { ...feeds, 'trip_update.aspx': () => new Promise(() => {}) };
+  const { files, widget, completed } = await scriptable({ gtt: never, config: { runsInWidget: true } });
+  assert.deepEqual([files.size, completed], [0, true]);
+  assert.match(widget.lines.at(-1), /^No connection at/);
+});
+
+test('the widget saves its looks for the hours in which something runs', async () => {
+  const next = async (hour, minute) => {
+    const { widget } = await scriptable({ gtt: feeds, config: { runsInWidget: true }, now: new Date(2027, 0, 12, hour, minute) });
+    return `${widget.refreshAfterDate.getHours()}:${String(widget.refreshAfterDate.getMinutes()).padStart(2, '0')}`;
+  };
+  assert.deepEqual(await Promise.all([[0, 30], [0, 50], [3, 0], [4, 20], [23, 50]].map((time) => next(...time))), ['0:45', '4:30', '4:30', '4:35', '0:05']);
+});
+
+test('started by Siri or a shortcut it only takes a look, because nothing can be shown', async () => {
+  const { files, loads, widget, completed } = await scriptable({ gtt: feeds, config: { runsWithSiri: true } });
+  assert.deepEqual([names(files), loads, widget, completed], [['look-time-vehicle_position', 'look-time-trip_update'], 0, null, true]);
 });
 
 test('a widget without a connection leaves nothing half done, and shows itself all the same', async () => {
@@ -325,5 +355,6 @@ test('the finished script is whole: every part of it can be read as code', async
   const parts = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
   assert.equal(parts.length, 2);
   for (const [, code] of parts) new Function(code);
-  assert.deepEqual([...new Set(page.match(/https:\/\/(?!www\.gtt)[\w.-]+/g))].sort(), ['https://tiles.openfreemap.org', 'https://unpkg.com']);
+  const withoutLinks = page.replace(/<a href="https:[^>]+>/g, ''); // those open in Safari, and only when someone taps them
+  assert.deepEqual([...new Set(withoutLinks.match(/https:\/\/(?!www\.gtt)[\w.-]+/g))].sort(), ['https://tiles.openfreemap.org', 'https://unpkg.com']);
 });

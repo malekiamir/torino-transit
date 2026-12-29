@@ -8,14 +8,30 @@ const METRES = 111_195; // per degree of latitude
 const SQUEEZE = Math.cos((45.07 * Math.PI) / 180); // degrees of longitude are shorter in Turin
 
 const OFF_ROUTE = 150; // metres from the line between two stops
-const AT_TERMINUS = 150; // metres; vehicles often wait a little away from the stop itself
+export const AT_TERMINUS = 150; // metres; vehicles often wait a little away from the stop itself
 const GONE = 45; // metres along the first leg, to tell leaving from waiting
 const TOO_SOON = 300; // seconds before the planned start; nobody sets off earlier than this
 
 /** Metres on a flat plane, accurate enough across one city. */
 export const flat = ({ lat, lon }) => ({ x: lon * METRES * SQUEEZE, y: lat * METRES });
 
+/** The way back from that plane to the globe. */
+export const round = ({ x, y }) => ({ lat: y / METRES, lon: x / (METRES * SQUEEZE) });
+
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** The direction from one point to another, in degrees clockwise from north. */
+export const direction = (from, to) => ((Math.atan2(to.x - from.x, to.y - from.y) * 180) / Math.PI + 360) % 360;
+
+/** The spot nearest to a point on the straight line between two others: how far `along` it is, and how far `off` the point. */
+export function nearest(point, from, to) {
+  const [dx, dy] = [to.x - from.x, to.y - from.y];
+  const length = Math.hypot(dx, dy);
+  const ahead = length && ((point.x - from.x) * dx + (point.y - from.y) * dy) / length;
+  const along = Math.min(length, Math.max(0, ahead));
+  const share = length && along / length;
+  return { along, share, off: Math.hypot(point.x - from.x - share * dx, point.y - from.y - share * dy) };
+}
 
 /**
  * Places a vehicle on a trip. `zero` is when the trip's service day starts. The state is one of:
@@ -44,15 +60,9 @@ function closestLeg({ stops, times }, here, now, bearing) {
   let best = { cost: Infinity };
   for (let leg = 0; leg + 1 < stops.length; leg++) {
     const [from, to] = [stops[leg], stops[leg + 1]];
-    const [dx, dy] = [to.x - from.x, to.y - from.y];
-    const length = Math.hypot(dx, dy);
-    const ahead = length && ((here.x - from.x) * dx + (here.y - from.y) * dy) / length;
-    const along = Math.min(length, Math.max(0, ahead));
-    const share = length && along / length;
-    const off = Math.hypot(here.x - from.x - share * dx, here.y - from.y - share * dy);
+    const { along, share, off } = nearest(here, from, to);
     const delay = now - times[leg] - share * (times[leg + 1] - times[leg]);
-    const heading = (Math.atan2(dx, dy) * 180) / Math.PI;
-    const against = Math.abs(((bearing - heading + 540) % 360) - 180) > 100;
+    const against = Math.abs(((bearing - direction(from, to) + 540) % 360) - 180) > 100;
     const cost = (off / 60) ** 2 + Math.min((delay / 300) ** 2, 9) + (against ? 4 : 0);
     if (cost < best.cost) best = { leg, along, off, delay, against, cost };
   }

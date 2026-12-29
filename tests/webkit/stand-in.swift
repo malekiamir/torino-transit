@@ -255,7 +255,33 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         try await Task.sleep(for: .seconds(2))
         try await picture("here")
 
-        for view in ["lines", "about"] {
+        // The line chooser, the first line with its path and vehicles, and the list of its stops.
+        for (name, button) in [("chooser", "#pick-line"), ("line", ".line-grid button:not(.wide)"), ("stops", "#card .actions button")] {
+            _ = try await page("document.querySelector('\(button)').click()")
+            try await Task.sleep(for: .seconds(2))
+            try await picture(name)
+        }
+        _ = try await page("document.getElementById('close-sheet').click()")
+        _ = try await page("document.querySelector('input[name=show][value=late]').click()")
+        try await Task.sleep(for: .seconds(2))
+        try await picture("late")
+        _ = try await page("document.querySelector('input[name=show][value=now]').click()")
+
+        // A trip from here to a stop that is looked up by its name.
+        _ = try await page("document.querySelector('[data-view=trips]').click()")
+        _ = try await page("document.getElementById('trip-to').click()")
+        try await until("the list of stops", seconds: 20) {
+            try await self.page("return !!document.querySelector('#sheet input')") as? Bool == true
+        }
+        _ = try await page("const field = document.querySelector('#sheet input'); field.value = 'politecnico'; field.dispatchEvent(new Event('input'))")
+        try await picture("search")
+        _ = try await page("document.querySelector('#sheet li button').click()")
+        try await until("an answer", seconds: 20) {
+            try await self.page("return /^(?!Working|Finding|Where|The app)./.test(document.getElementById('trip-answer').innerText)") as? Bool == true
+        }
+        print("trip:", try await page("return document.getElementById('trip-answer').innerText.slice(0, 200)") ?? "none")
+
+        for view in ["trips", "lines", "about"] {
             _ = try await page("document.querySelector('[data-view=\(view)]').click()")
             try await Task.sleep(for: .milliseconds(300))
             try await picture(view)
