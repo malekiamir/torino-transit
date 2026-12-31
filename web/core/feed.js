@@ -1,6 +1,7 @@
 // Reads GTT's live feeds. They come as GTFS-Realtime, a protobuf format; only the fields the app needs are read.
 
-const text = (bytes) => new TextDecoder().decode(bytes);
+const decoder = new TextDecoder();
+const text = (bytes) => decoder.decode(bytes);
 
 // Field number -> [name, how to read it]. No reader means a plain number, a list means the field repeats.
 const TRIP = { 1: ['id', text], 3: ['day', text], 5: ['route', text] };
@@ -69,7 +70,7 @@ export function readAlerts(bytes) {
 function parse(bytes) {
   let feed;
   try {
-    feed = read(bytes, FEED);
+    feed = reader(bytes)(FEED, bytes.length);
   } catch (error) {
     throw new Error(`not a live feed: ${error.message}`);
   }
@@ -77,20 +78,12 @@ function parse(bytes) {
   return feed;
 }
 
-function read(bytes, shape) {
-  const out = {};
-  for (const [number, value] of fields(bytes)) {
-    if (!shape[number]) continue;
-    const [name, how] = shape[number];
-    if (Array.isArray(how)) (out[name] ??= []).push(read(value, how[0]));
-    else if (typeof how === 'function') out[name] = how(value);
-    else out[name] = how ? read(value, how) : value;
-  }
-  return out;
-}
-
-/** Each field of a protobuf message: bytes for text and nested messages, a number for everything else. */
-function* fields(bytes) {
+/**
+ * Gives a function that reads one message after the other: the fields that its `shape` names, up to where it has to `end`. A
+ * feed has thousands of them, most only a few bytes long. So they all share what it takes to read them, which leaves the phone
+ * half as much to clear away.
+ */
+function reader(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let at = 0;
   const varint = () => {
@@ -101,25 +94,33 @@ function* fields(bytes) {
       if (byte < 128) return value;
     }
   };
-  while (at < bytes.length) {
-    const tag = varint();
-    const number = Math.floor(tag / 8);
-    const kind = tag % 8;
-    if (kind === 0) {
-      yield [number, varint()];
-    } else if (kind === 2) {
+  const number = (kind) => {
+    if (kind === 0) return varint();
+    if (kind !== 5 && kind !== 1) throw new Error('it is not protobuf');
+    const value = kind === 5 ? view.getFloat32(at, true) : view.getFloat64(at, true);
+    at += kind === 5 ? 4 : 8;
+    return value;
+  };
+  return function read(shape, end) {
+    const out = {};
+    while (at < end) {
+      const tag = varint();
+      const [name, how] = shape[Math.floor(tag / 8)] ?? [];
+      if (tag % 8 !== 2) { // everything but text and messages
+        const value = number(tag % 8);
+        if (how) throw new Error('it has a number in the wrong place');
+        if (name) out[name] = value;
+        continue;
+      }
       const size = varint();
-      if (at + size > bytes.length) throw new Error('it is cut short');
-      at += size;
-      yield [number, bytes.subarray(at - size, at)];
-    } else if (kind === 5) {
-      at += 4;
-      yield [number, view.getFloat32(at - 4, true)];
-    } else if (kind === 1) {
-      at += 8;
-      yield [number, view.getFloat64(at - 8, true)];
-    } else {
-      throw new Error('it is not protobuf');
+      const next = at + size;
+      if (next > end) throw new Error('it is cut short');
+      if (Array.isArray(how)) (out[name] ??= []).push(read(how[0], next));
+      else if (typeof how === 'function') out[name] = how(bytes.subarray(at, next));
+      else if (how) out[name] = read(how, next);
+      at = next;
     }
-  }
+    if (at > end) throw new Error('it is cut short');
+    return out;
+  };
 }

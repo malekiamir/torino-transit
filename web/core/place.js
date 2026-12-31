@@ -28,7 +28,8 @@ export const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 
 /** The spot nearest to a point on the straight line between two others: how far `along` it is, and how far `off` the point. */
 export function nearest(point, from, to) {
-  const [dx, dy] = [to.x - from.x, to.y - from.y];
+  const dx = to.x - from.x; // no arrays in here: finding the paths for the first look calls this about half a million times
+  const dy = to.y - from.y;
   const length = Math.hypot(dx, dy);
   const ahead = length && ((point.x - from.x) * dx + (point.y - from.y) * dy) / length;
   const along = Math.min(length, Math.max(0, ahead));
