@@ -2,13 +2,14 @@
 
 import './location.js';
 import { addressOf } from './address.js';
+import { alertCount, alertSheet, allAlerts, lineAlerts } from './alerts.js';
 import { serviceDay } from './core/clock.js';
 import { Engine } from './core/engine.js';
 import { areasSeen } from './core/heat.js';
 import { kindsOf, lineDrawing, tripDrawing, waysOf } from './core/line.js';
 import { Planner } from './core/planner.js';
 import { files } from './files.js';
-import { ago, apart, byLine, clock, dayTime, delayText, el, fill, modeName, number, onDay, percent, span } from './format.js';
+import { ago, apart, byLine, clock, dayTime, delayText, el, fill, modeName, number, onDay, onward, percent, span } from './format.js';
 import { ENOUGH, hourChart } from './hours.js';
 import { endsOf, renderLines } from './lines.js';
 import { LiveMap, STEPS } from './map.js';
@@ -82,6 +83,7 @@ async function look() {
   state.isWaiting = false;
   renderNotice();
   render();
+  engine.hear().then((isNews) => isNews && render());
 }
 
 function showLive(live) {
@@ -181,9 +183,9 @@ function noticeOnAreas() {
 
 function choose(chosen = {}, { zoom = false } = {}) {
   state.chosen = chosen;
-  map.choose(chosen, { zoom });
-  showPath();
   renderCard();
+  map.choose(chosen, { zoom, covered: $('card').offsetHeight });
+  showPath();
 }
 
 const chosenVehicle = () => state.live?.vehicles.find((one) => one.id === state.chosen.vehicle);
@@ -211,11 +213,14 @@ function showPath(options) {
 /** The card at the bottom tells about the chosen stop, vehicle or area, or else about the chosen line. */
 function renderCard() {
   const { stop, vehicle, area } = state.chosen;
+  const now = Date.now() / 1000;
   const v = chosenVehicle();
   const cell = state.cells.find((one) => one.id === area);
   let [parts, close] = [null, () => choose()];
-  if (stop) [parts, close] = [stopCard(stop, planner.departures(stop, { now: Date.now() / 1000, live: onTheMap() })), () => choose({ vehicle })];
-  else if (v) parts = vehicleCard(v);
+  if (stop) {
+    const departures = planner.departures(stop, { now, live: onTheMap() });
+    [parts, close] = [stopCard(stop, departures, engine.alerts?.ofStop(stop.code, now) ?? [], openAlert), () => choose({ vehicle })];
+  } else if (v) parts = vehicleCard(v);
   else if (cell) parts = areaCard(cell);
   else if (map.line && state.show === 'now' && engine.timetable) [parts, close] = [chosenLineCard(), () => showOnMap({ line: null })];
   $('card').hidden = !parts;
@@ -227,8 +232,15 @@ function chosenLineCard() {
   const { route, ways, drawing } = lineOf(map.line);
   const live = state.live?.vehicles.filter((one) => one.line === map.line).length ?? 0;
   const stopsOf = ({ pattern }) => engine.timetable.pattern(pattern);
-  return lineCard(route, drawing.stops, live, () => openSheet(`Line ${route.line}`, stopList(ways, stopsOf, goTo)));
+  const alerts = engine.alerts?.ofLine(route.line, drawing.stops.map(({ stop }) => stop.code), Date.now() / 1000) ?? [];
+  return lineCard(route, drawing.stops, live, alerts, {
+    openStops: () => openSheet(`Line ${route.line}`, stopList(ways, stopsOf, goTo)),
+    openAlerts: () => openSheet(...lineAlerts(route.line, alerts, engine.alerts.at)),
+    openAlert,
+  });
 }
+
+const openAlert = (one) => openSheet(...alertSheet(one));
 
 /** Shows a stop from a list on the map. */
 function goTo(stop) {
@@ -295,12 +307,15 @@ const sheet = $('sheet');
 let again = null; // gives what the open sheet should show by now, [title, content], or nothing once that is over
 
 function openSheet(title, content, later = null) {
+  const isUpdate = sheet.open && later === again;
   again = later;
   $('sheet-title').textContent = title;
-  if (sheet.open) return fill($('sheet-body'), content);
-  $('sheet-body').replaceChildren(content);
-  sheet.showModal();
-  $('sheet-body').scrollTop = 0; // it is still where the last one was left
+  if (sheet.open) fill($('sheet-body'), content);
+  else {
+    $('sheet-body').replaceChildren(content);
+    sheet.showModal();
+  }
+  if (!isUpdate) $('sheet-body').scrollTop = 0; // it is still where the last one was left
 }
 
 /** Brings an open sheet up to date, if it is one that changes. Tells whether it is. */
@@ -422,9 +437,19 @@ function openHours(line) {
 }
 
 function renderFigures() {
-  if (state.view === 'lines') renderLines(engine.figures(), state.sort, openHours);
+  if (state.view === 'lines') {
+    renderLines(engine.figures(), state.sort, openHours);
+    renderAlertButton();
+  }
   if (state.view === 'about') renderSeen();
 }
+
+function renderAlertButton() {
+  const alerts = engine.alerts?.all(Date.now() / 1000) ?? [];
+  $('show-alerts').hidden = !alerts.length;
+  if (alerts.length) fill($('show-alerts'), alertCount(alerts), onward());
+}
+$('show-alerts').addEventListener('click', () => openSheet(...allAlerts(engine.alerts)));
 
 for (const radio of document.querySelectorAll('input[name="sort"]')) {
   radio.addEventListener('change', () => {

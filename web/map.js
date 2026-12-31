@@ -157,12 +157,12 @@ export class LiveMap {
     this.#draw();
   }
 
-  /** Marks what is chosen, and with `zoom` goes there. */
-  choose(chosen, { zoom = false } = {}) {
+  /** Marks what is chosen, and with `zoom` goes there: to the middle of what the card leaves free, `covered` being its height. */
+  choose(chosen, { zoom = false, covered = 0 } = {}) {
     this.chosen = chosen;
     this.#draw();
     const spot = this.#spot();
-    if (spot && zoom) this.map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(15, this.map.getZoom()) });
+    if (spot && zoom) this.map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(15, this.map.getZoom()), offset: [0, -covered / 2] });
   }
 
   /** The chosen stop or vehicle. */

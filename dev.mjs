@@ -12,6 +12,7 @@ const FEEDS = 'https://percorsieorari.gtt.to.it/das_gtfsrt';
 const GTT = {
   vehicle_position: `${FEEDS}/vehicle_position.aspx`,
   trip_update: `${FEEDS}/trip_update.aspx`,
+  alerts: `${FEEDS}/alerts.aspx`,
   timetable: 'https://www.gtt.to.it/open_data/gtt_gtfs.zip',
 };
 const TYPES = {

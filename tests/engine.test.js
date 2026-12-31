@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Engine } from '../web/core/engine.js';
-import { along, fix, memory, positionsFeed, report, stored, TEN, tripsFeed } from './helpers.js';
+import { alertsFeed, along, fix, memory, positionsFeed, report, stored, TEN, tripsFeed } from './helpers.js';
 
 /** The made-up city, but line 4 takes twenty minutes more to its last stop. Otherwise it would all be near the end: see history.js. */
 const city = (more) => stored({ times: [[0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 1800], [0, 300, 700, 1200]], ...more });
@@ -15,10 +15,12 @@ async function engine({ files = memory(), ...answers } = {}) {
     if (gtt.offline) throw new Error('offline');
     if (gtt.bare && address === 'timetable.json') throw new Error('404');
     if (gtt.busy && address === 'gtt/timetable') throw new Error('503');
+    if (gtt.silent && address === 'gtt/alerts') throw new Error('503');
     const body = {
       'timetable.json': () => JSON.stringify(city()),
       'gtt/vehicle_position': () => positionsFeed(TEN + 150, gtt.fixes),
       'gtt/trip_update': () => tripsFeed(TEN + 150, gtt.reports),
+      'gtt/alerts': () => alertsFeed(gtt.alertsAt ?? TEN, gtt.alerts ?? []),
       'gtt/timetable': () => '',
     }[address]();
     return new Response(body, { headers: { ETag: gtt.version } });
@@ -54,6 +56,30 @@ test('following the vehicles takes their positions alone, and leaves the record 
   assert.deepEqual([e.figures().looks, files.kept], [1, kept]);
   gtt.offline = true;
   await assert.rejects(e.follow(), /offline/);
+});
+
+test('the alerts come every ten minutes, or a minute after a failure, which is nobody else\'s trouble', async () => {
+  const { engine: e, gtt, asked } = await engine({ silent: true, alerts: [{ from: TEN - 60, to: TEN + 300, routes: ['4U'], headline: 'Linea 4 sospesa' }] });
+  asked.length = 0;
+  const questions = async (...times) => {
+    const answers = [];
+    for (const time of times) answers.push(await e.hear(TEN + time));
+    return [answers, asked.splice(0).length];
+  };
+  assert.deepEqual([await questions(0, 59), e.alerts], [[[false, false], 1], null]);
+  gtt.silent = false;
+  assert.deepEqual(await questions(60, 80, 659), [[true, false, false], 1]);
+  assert.deepEqual(e.alerts.ofLine('4', [], TEN + 60).map((one) => one.headline), ['Linea 4 sospesa']);
+  Object.assign(gtt, { alertsAt: TEN + 660, alerts: [] });
+  assert.deepEqual(await questions(660), [[true], 1]);
+  assert.equal(e.alerts.all(TEN + 660).length, 1); // over by GTT's times, but not for an hour yet
+  gtt.silent = true;
+  assert.deepEqual([await questions(1260), e.alerts.at], [[[false], 1], TEN + 660]); // the earlier ones stay
+});
+
+test('nobody asks for the alerts before there is a timetable, which has the names of the lines', async () => {
+  const { engine: e, asked } = await engine({ offline: true });
+  assert.deepEqual([await e.hear(TEN), asked], [false, []]);
 });
 
 test('goes through the looks taken while the app was closed, skips a broken one, and clears them away', async () => {

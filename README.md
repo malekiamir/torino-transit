@@ -45,6 +45,20 @@ from 1:00 to 4:30.
   one.
 - An open map takes about 1 MB of data a minute by day, and less in the evening.
 
+## What GTT announces
+
+GTT posts alerts about detours, closed stops and suspended lines, in Italian only. The app reads them every ten minutes and
+shows them where they matter:
+
+- **Trips** shows under each ride what GTT says about the stops where you get on and off, and what it posted about the line in
+  the last 7 days.
+- The card of a stop shows all alerts about it. The card of a line shows the two newest from the last 7 days, and if there are
+  more, a button opens them all.
+- The **Lines** tab opens the whole list, which was over 120 alerts long on 31 December 2026.
+
+Alerts do not change the advice. GTT gives the real times only in words, and a stop that it calls suspended may just have moved
+by 50 metres. So read the alert before you set out: tap it for the full text.
+
 ## What it learns
 
 Each time the phone looks, it notes for every vehicle the line, the stop it has passed and its exact delay, about 200 KB a
@@ -128,7 +142,8 @@ tried yet.
   delays, and says so.
 - The figures for a line come only from the moments the phone looked: while the app is open, and whenever iOS refreshes
   the widget.
-- GTT does not say when a trip is dropped, so the advice assumes that every planned trip runs.
+- GTT announces only some of the trips it drops, and only in words. So the advice assumes that every planned trip runs, and
+  Trips shows new alerts about the line.
 - The metro counts as punctual. GTT's timetable of 24 December 2026 left it out from Tuesday to Thursday once the holidays were
   over, and that of 29 December had it again. If it goes missing once more, the app uses the metro times of the nearest day of
   the same kind.
@@ -142,7 +157,7 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 
 | Folder | Holds |
 |---|---|
-| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, finding and judging trips |
+| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, finding and judging trips, which alerts matter |
 | `web/` | the screens |
 | `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, draws the widget |
 | `ios/` | the same job in an app of its own |

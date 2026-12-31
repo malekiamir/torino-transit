@@ -14,8 +14,8 @@ export function el(tag, props = {}, ...children) {
 
 /**
  * Puts something new into an element. What stays the same is left alone, or a tap would miss a button that is renewed under
- * the finger. The focus stays on the same button, which is the one with the same data-key or at the same place, so that nobody
- * using VoiceOver has to start over.
+ * the finger. The focus stays on the same button, which is the one with the same data-key or at the same place, or else goes to
+ * the last one, so that nobody using VoiceOver has to start over.
  */
 export function fill(node, ...parts) {
   const buttons = () => [...node.querySelectorAll('button')];
@@ -23,7 +23,7 @@ export function fill(node, ...parts) {
   const { key } = document.activeElement?.dataset ?? {};
   renew(node, el(node.localName, {}, ...parts));
   if (inUse < 0 || node.contains(document.activeElement)) return;
-  (buttons().find((button) => key && button.dataset.key === key) ?? buttons()[inUse])?.focus({ preventScroll: true });
+  (buttons().find((button) => key && button.dataset.key === key) ?? buttons()[inUse] ?? buttons().at(-1))?.focus({ preventScroll: true });
 }
 
 function renew(node, fresh) {

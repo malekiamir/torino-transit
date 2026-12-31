@@ -6,9 +6,17 @@ const text = (bytes) => new TextDecoder().decode(bytes);
 const TRIP = { 1: ['id', text], 3: ['day', text], 5: ['route', text] };
 const VEHICLE = { 1: ['id', text] };
 const PLACE = { 1: ['lat'], 2: ['lon'], 3: ['bearing'] };
+const WORDS = { 1: ['in', [{ 1: ['text', text] }]] }; // once in each language, which with GTT is only Italian
+const ALERT = {
+  1: ['times', [{ 1: ['from'], 2: ['to'] }]],
+  5: ['about', [{ 2: ['route', text], 5: ['stop', text] }]],
+  10: ['headline', WORDS],
+  11: ['text', WORDS],
+};
 const ENTITY = {
   3: ['update', { 1: ['trip', TRIP], 3: ['vehicle', VEHICLE] }],
   4: ['position', { 1: ['trip', TRIP], 2: ['place', PLACE], 5: ['at'], 8: ['vehicle', VEHICLE] }],
+  5: ['alert', ALERT],
 };
 const FEED = { 1: ['header', { 3: ['at'] }], 2: ['entities', [ENTITY]] };
 
@@ -35,6 +43,27 @@ export function readTrips(bytes) {
     .map((entity) => entity.update)
     .filter((u) => u?.vehicle?.id && u.trip?.id && u.trip.day)
     .map((u) => ({ vehicle: u.vehicle.id, trip: u.trip.id, day: u.trip.day }));
+}
+
+/**
+ * What GTT says about its lines and stops: { at, alerts: [{ from, to, routes, stops, headline, text }] }. `stops` are numbers that
+ * GTT only uses itself, and not those on the signs.
+ */
+export function readAlerts(bytes) {
+  const { header, entities = [] } = parse(bytes);
+  const wordsOf = (one) => one?.in?.[0]?.text?.trim() ?? '';
+  const alerts = entities
+    .map((entity) => entity.alert)
+    .filter((alert) => wordsOf(alert?.headline))
+    .map(({ times = [], about = [], headline, text: more }) => ({
+      from: times[0]?.from ?? header.at,
+      to: times.at(-1)?.to ?? Infinity,
+      routes: [...new Set(about.flatMap(({ route }) => route ?? []))],
+      stops: [...new Set(about.flatMap(({ stop }) => stop ?? []))],
+      headline: wordsOf(headline),
+      text: wordsOf(more),
+    }));
+  return { at: header.at, alerts };
 }
 
 function parse(bytes) {
