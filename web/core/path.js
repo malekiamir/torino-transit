@@ -1,9 +1,13 @@
 // The way a trip takes along the streets. GTT draws one for every order of stops.
 
-import { direction, distance, flat, nearest } from './place.js';
+import { direction, distance, flat, nearest, turn } from './place.js';
 
 export const STEPS = 100_000; // to a degree, so that each is about a metre
 const AROUND = 12; // metres before and after a spot that tell the direction there; GTT rounds its points to a metre
+const COME = 10; // metres that a vehicle would have come along its path, which weigh as much as one that it is off it
+const GONE_BACK = 3; // the same for metres that it would have gone back
+const WRONG_WAY = 30; // metres off the path that weigh as much as going the other way there
+const WAVER = 25; // metres before a stop where a vehicle that has passed it may still seem to be
 
 /**
  * Points as a short text. Every one is written as the steps north and east from the one before, in letters that hold five
@@ -91,6 +95,32 @@ export class Path {
       if (off < best.off) best = { off, at: Math.min(to, Math.max(from, this.#far[n] + along)) };
     }
     return best;
+  }
+
+  /**
+   * Where a vehicle is that was `at` a spot on a `leg` shortly before, and goes some way by its `compass`. Paths go along some
+   * streets twice, and then the nearest spot can be the wrong one. So how far the vehicle would have come counts a little too,
+   * and in which direction. For place(), this also tells how far `along` the leg that is, as metres and as a `share`, and the
+   * `course` there. Null if it is more than `limit` metres off.
+   */
+  onward(point, { at: was, leg: before, compass }, limit) {
+    const [first, last] = [this.stops[0], this.stops.at(-1)];
+    let best = { cost: limit };
+    for (let n = 0; n < this.points.length - 1; n++) {
+      if (this.#far[n + 1] < was - COME * limit || this.#far[n] > was + COME * limit) continue;
+      const { off, along } = nearest(point, this.points[n], this.points[n + 1]);
+      const at = Math.min(last, Math.max(first, this.#far[n] + along));
+      const isWrongWay = turn(compass, direction(this.points[n], this.points[n + 1])) > 100;
+      const cost = off + (at < was ? (was - at) / GONE_BACK : (at - was) / COME) + (isWrongWay ? WRONG_WAY : 0);
+      if (cost <= best.cost) best = { cost, off, at };
+    }
+    const { at, off } = best;
+    if (at === undefined) return null;
+    const passed = this.stops.findLastIndex((stop, n) => stop <= at + (n <= before ? WAVER : 0));
+    const leg = Math.min(passed, this.stops.length - 2);
+    const along = Math.max(0, at - this.stops[leg]);
+    const share = Math.min(1, along / (this.stops[leg + 1] - this.stops[leg] || 1));
+    return { at, off, leg, along, share, course: this.course(at) };
   }
 
   /** Which way the path goes at a spot, in degrees clockwise from north. */

@@ -63,6 +63,21 @@ test('a vehicle is between its two stops, and it shows when it is off the path',
   near(path.near(spot(700, 90), 1).at, 700);
 });
 
+test('looks for a vehicle near where it was, and on the side of the street that goes its way', () => {
+  const path = new Path([spot(0, 0), spot(0, 600), spot(4, 600), spot(4, 0)], [spot(0, 0), spot(0, 300), spot(2, 600), spot(4, 300), spot(4, 0)]);
+  const at = (point, was, leg, compass) => path.onward(point, { at: was, leg, compass }, 60);
+  const up = at(spot(3, 200), 180, 0); // nearer to the way down
+  [[up.at, 200], [up.off, 3], [up.along, 200], [up.share, 200 / 300], [up.course, 0]].forEach(([is, should]) => near(is, should, 0.02));
+  assert.equal(up.leg, 0);
+  near(at(spot(1, 200), 990, 3).at, 1004);
+  near(at(spot(2, 560), 590, 1, 180).at, 644); // it has turned round at the end
+  near(at(spot(2, 560), 590, 1, 0).at, 560); // or it has not
+  assert.equal(at(spot(80, 200), 180, 0), null); // off the path
+  assert.equal(at(spot(3, 100), 400, 1), null); // it can neither have gone back so far nor have come round so soon
+  assert.deepEqual([at(spot(0, 290), 310, 1).leg, at(spot(0, 260), 310, 1).leg], [1, 0]); // the GPS wavers by some metres at a stop
+  assert.equal(at(spot(4, -30), 1190, 3).leg, 3); // past the last stop
+});
+
 test('cuts out a part of the path', () => {
   const path = new Path([spot(0, 0), spot(500, 0), spot(500, 400)], [spot(0, 0), spot(500, 400)]);
   const metres = (part) => part.map(([lon, lat]) => flat({ lat, lon })).map(({ x, y }) => [Math.round(x - spot(0, 0).x), Math.round(y - spot(0, 0).y)]);

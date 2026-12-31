@@ -16,7 +16,7 @@ import { lineCard, stopCard, stopList, stopsAhead } from './stations.js';
 import { Trips } from './trips.js';
 
 const LOOK_EVERY = 20_000;
-const FOLLOW_EVERY = 2000; // ms from one answer to the next question where the vehicles are; each has news every 7 seconds
+const FOLLOW_EVERY = 2000; // ms from one answer to the next question where the vehicles are; each has news every 14 seconds
 const FOLLOW_LIMIT = 5000; // ms to wait for such an answer, because the next one tells more
 const OLD_AFTER = 120; // seconds without news from GTT before saying so
 const WARN_BEFORE = 2 * 86_400; // seconds before the app has to be renewed

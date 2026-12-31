@@ -95,12 +95,15 @@ old or about to end, it asks GTT once an hour whether there is another.
 ## How live the map is
 
 The map asks GTT for new positions two seconds after each answer. More often would hardly help: every vehicle reports about
-every 7 seconds, and what arrives is 8 to 16 seconds old. So the marker goes on along the path of its trip, as fast as the
-vehicle last went, but no further than its next stop. If it went too far, it waits for the vehicle.
+every 14 seconds, and what arrives is 8 to 16 seconds old. So the marker goes on along the path of its trip: for 15 seconds as
+fast as the vehicle last went, then as planned, and it waits 20 seconds at every stop. If it is behind, it catches up within
+seconds, and if it went too far, it waits for the vehicle. When GTT is silent, it goes on for two minutes and then stands.
 
-On a recorded evening half of the markers were then less than 35 metres from their vehicle, and 9 out of 10 less than 115.
-With a look every 20 seconds and nothing in between, as in version 1.2, half of them were over 110 metres off. That counts the
-vehicles on the path of a known trip, about 5 out of 6. The others only glide to each new position.
+On half an hour recorded on 31 December 2026, half of the markers were less than 41 metres from their vehicle, and 9 out of 10
+less than 120. In version 1.3 half were less than 34 metres off, but a marker went back along its path 23 times an hour, by 10
+metres or more, and leapt by over 50 metres in one second 36 times an hour. Now it does the first about once in three days, and
+the second about once in five hours, mostly after GTT was silent. The distances count the vehicles on the path of a known trip,
+about 3 out of 4. The others only glide to each new position.
 
 Which trip a vehicle is on, and how late it runs, is worked out anew every 20 seconds.
 

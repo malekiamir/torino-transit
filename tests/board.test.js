@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Board, isBunched, punctuality } from '../web/core/board.js';
-import { along, fix, LAST, report, TEN, timetable } from './helpers.js';
+import { pack, STEPS } from '../web/core/path.js';
+import { Timetable } from '../web/core/timetable.js';
+import { along, fix, LAST, report, stored, TEN, timetable } from './helpers.js';
 
 const board = () => new Board(timetable());
 const look = (b, seconds, fixes, reports) => b.look({ at: TEN + seconds, fixes }, reports);
@@ -111,6 +113,52 @@ test('a vehicle far off its path goes the way it moves', () => {
   const b = board();
   course(b, 270, along(4.5, 100), { bearing: 10 });
   assert.equal(Math.round(course(b, 290, along(4.5, 140), { bearing: 300 })), 0);
+});
+
+/** What a board says about vehicle 1 on a trip as it goes along the street: [seconds, spot, bearing]. The first look is a full one. */
+function drive(city, trip, ...spots) {
+  const b = new Board(city);
+  const seen = ([seconds, spot, bearing]) => ({ at: TEN + seconds, fixes: [{ ...fix('1U', TEN + seconds, along(spot)), bearing }] });
+  return spots.map((spot, n) => (n % 2 ? b.follow(seen(spot)) : b.look(seen(spot), [report('1U', trip)])).vehicles[0]);
+}
+
+/** The city with a single trip that goes along the street and then back on its other side, 10 metres away. */
+function thereAndBack() {
+  const east = Array.from({ length: LAST + 1 }, (_, n) => n);
+  const { stops } = stored();
+  const street = [...east.map((n) => along(n)), ...east.toReversed().map((n) => along(n, 10))];
+  const times = east.map((n) => n * 60);
+  return new Timetable(stored({
+    stops: [...stops, ...east.map((n) => [`Stop ${n} back`, along(n, 10).lat, along(n, 10).lon, 200 + n, 0, ''])],
+    patterns: [[...east, ...east.toReversed().map((n) => stops.length + n)]],
+    paths: [pack(street.map(({ lat, lon }) => [lat, lon].map((n) => Math.round(n * STEPS))))],
+    times: [[...times, ...times.map((time) => time + 660)]],
+    trips: { A: [0, 0, 0, 0, 0, 36_000, 0] },
+  }));
+}
+
+test('where a path goes along a street twice, a vehicle that stands there stays where it is', () => {
+  const city = thereAndBack();
+  // It is at stop 8.5 on the way there. Soon the way back fits its planned times better, and while it stands GTT sends no heading.
+  const stands = drive(city, 'A', [500, 8.3, 90], [510, 8.5, 90], [600, 8.5], [640, 8.5], [680, 8.51], [720, 8.49]);
+  assert.deepEqual(stands.map((v) => [v.leg, Math.round(v.along / 30)]), [[8, 83], [8, 85], [8, 85], [8, 85], [8, 85], [8, 85]]);
+  assert.deepEqual([stands[2], stands[4]].map((v) => Math.round(v.delay)), [90, 169]);
+  const goesOn = drive(city, 'A', [510, 8.5, 90], [600, 9.9, 90], [660, 9.9], [690, 9.4, 270], [720, 8.8, 270]);
+  assert.deepEqual(goesOn.map((v) => v.leg), [8, 9, 9, 11, 12]); // round the end of the street
+});
+
+test('a vehicle that turns back is not on its path, so that its marker does not drive backwards', () => {
+  const [, there, , back, slipped] = drive(timetable(), 'A', [240, 4, 90], [260, 4.3, 90], [280, 4.6, 90], [300, 4.3, 270], [320, 4.6, 90]);
+  assert.deepEqual([there.path === null, Math.round(there.course), Math.round(there.along)], [false, 90, 1290]);
+  assert.deepEqual([back.path, back.along, Math.round(back.course)], [null, null, 270]);
+  assert.equal(Math.round(slipped.along), 1380); // and on it again
+  const [, , , wavers] = drive(timetable(), 'A', [240, 4, 90], [260, 4.3, 90], [280, 4.6, 90], [300, 4.4, 90]);
+  assert.deepEqual([Math.round(wavers.along), Math.round(wavers.course)], [1320, 90]); // the compass says that it still goes east
+});
+
+test('in a bend, the compass is no reason to take a trip from an early vehicle', () => {
+  const early = drive(timetable(), 'A', [50, 4.2, 90], [60, 4.4, 90], [70, 4.6, 250], [80, 4.8, 250]);
+  assert.deepEqual(early.map((v) => v.trip?.id), ['A', 'A', 'A', 'A']);
 });
 
 test('a vehicle that waits or is somewhere else still has the trip GTT gave it', () => {
