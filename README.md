@@ -165,7 +165,7 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 On GitHub, **Actions** offers two workflows. Both run on Macs, whose minutes cost build time in a private copy.
 
 - **Try the Scriptable version** uses the finished script on a Mac and in an iPhone simulator, and saves pictures of the
-  screens. A stand-in plays Scriptable's part, so a real iPhone can still differ. It takes about 5 minutes.
+  screens. A stand-in plays Scriptable's part, so a real iPhone can still differ. It takes about 10 minutes.
 - **Build** makes the app of its own, `TorinoTransit.ipa`, with [XcodeGen](https://github.com/yonaskolb/XcodeGen) and
   `project.yml`. It is not in use: installing it takes a paid Apple developer membership, or a tool that signs in with
   the owner's Apple password and has to renew the app every 7 days. `node make-timetable.mjs` puts GTT's current

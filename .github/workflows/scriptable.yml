@@ -18,7 +18,7 @@ jobs:
           path: build/webkit/*.png
   phone:
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 20 # the simulator alone can take 7 to start
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
