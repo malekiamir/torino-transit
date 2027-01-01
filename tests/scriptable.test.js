@@ -140,15 +140,17 @@ test("passes GTT's feeds through unharmed, also big ones, and tells the timetabl
   const { asked } = await scriptable({
     gtt: {
       'vehicle_position.aspx': async () => ({ body: Uint8Array.of(0, 255, 10, 128) }),
+      'alerts.aspx': async () => ({ body: 'sospesa' }),
       'gtt_gtfs.zip': async () => ({ body: big, headers: { Etag: '"v7"' } }), // iOS writes ETag like this
     },
     page: async ({ fetch }) => {
       assert.deepEqual([...new Uint8Array(await (await fetch('gtt/vehicle_position')).arrayBuffer())], [0, 255, 10, 128]);
+      assert.equal(await (await fetch('gtt/alerts')).text(), 'sospesa');
       assert.equal((await fetch('gtt/timetable', { method: 'HEAD' })).headers.get('ETag'), '"v7"');
       assert.ok(big.equals(Buffer.from(await (await fetch('gtt/timetable')).arrayBuffer())));
     },
   });
-  assert.deepEqual(asked, ['vehicle_position.aspx', 'gtt_gtfs.zip bytes=0-0', 'gtt_gtfs.zip']);
+  assert.deepEqual(asked, ['vehicle_position.aspx', 'alerts.aspx', 'gtt_gtfs.zip bytes=0-0', 'gtt_gtfs.zip']);
 });
 
 test('many small files travel together, because every call into the page takes a moment', async () => {

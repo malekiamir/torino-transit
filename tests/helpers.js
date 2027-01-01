@@ -82,6 +82,14 @@ export const tripsFeed = (at, reports) =>
     [1, message([1, r.trip], [2, '10:00:00'], [3, r.day])],
     [2, message([1, 5], [2, message([1, 2 ** 40])])], [3, message([1, r.vehicle])], [4, at])])));
 
+export const alertsFeed = (at, alerts) => {
+  const words = (text) => message([1, message([1, text], [2, 'it'])]);
+  return feed(at, alerts.map(({ from, to, routes = [], stops = [], headline, text = '' }, n) => message([1, `alert ${n}`], [5, message(
+    ...(from ? [[1, message([1, from], [2, to])]] : []),
+    ...routes.map((route) => [5, message([1, 'GTT'], [2, route])]), ...stops.map((stop) => [5, message([5, stop])]),
+    [6, 1], [7, 4], [10, words(headline)], [11, words(text)])])));
+};
+
 // --- zip files ---
 
 /** Packs { name: text } into a zip, compressed or not. */

@@ -1,5 +1,6 @@
 // The Trips tab: when to be at the stop, how likely the change works out, and when one is there.
 
+import { alertRows, alertSheet } from './alerts.js';
 import { punctuality } from './core/board.js';
 import { dayNumber, dayOf, dayStart, kindOfDay, nextAt, serviceDay } from './core/clock.js';
 import { byLine, clock, delayShown, delayText, down, el, fill, minutes, often, onward, shortHeading } from './format.js';
@@ -253,6 +254,8 @@ export class Trips {
       day: today ? 'today' : dayName(day).split(',')[0],
       wanted: trip.by,
       late,
+      alerts: (way) => this.#alertsOf(way, zero),
+      openAlert: (one) => this.#sheet.open(...alertSheet(one)),
     };
     this.#latest = { ways, screen };
     if (this.#sheet.update()) return; // the rest once that is closed
@@ -283,6 +286,12 @@ export class Trips {
     answer(...parts);
   }
 
+  /** What GTT says about each ride of a way: a list for each. */
+  #alertsOf(way, zero) {
+    const rides = way.legs.map((leg) => ({ line: leg.line, stops: [leg.on.code, leg.off.code], at: zero + expected(likely(leg)) }));
+    return this.#engine.alerts?.ofRides(rides, Date.now() / 1000) ?? rides.map(() => []);
+  }
+
   /**
    * Opens a sheet with one of the ways, and keeps it up to date until its first vehicle has left. After that it stays as it is,
    * and so it does while the way is not among the best: whoever has set out still needs to know where to change.
@@ -295,8 +304,9 @@ export class Trips {
       const way = !(last?.leaves < time) && ways.find((one) => keyOf(one) === key);
       if (way) last = { way, screen, best: ways[0], at: time, leaves: screen.zero + expected(likely(way.legs[0])) };
       return last && [headOf(last), el('div', {},
-        way ? null : el('p', { class: 'note' }, `This is how it looked at ${clock(last.at)}.`), roughText(last.way), legList(last.way, last.screen))];
+        way ? null : el('p', { class: 'note' }, `This is how it looked at ${clock(last.at)}.`), roughText(last.way), legList(last.way, { ...last.screen, openAlert }))];
     };
+    const openAlert = (one) => this.#sheet.open(...alertSheet(one, () => this.#sheet.open(...now(), now)));
     const shown = now();
     if (shown) this.#sheet.open(...shown, now);
   }
@@ -419,6 +429,7 @@ const isOtherPole = (a, b) => a !== b && a.name === b.name;
 
 function legList(way, screen) {
   const known = isKnown(way);
+  const alerts = screen.alerts(way);
   const rows = way.legs.map((leg, n) => {
     const trip = likely(leg);
     const where = n ? `from ${leg.on.name}${isOtherPole(leg.on, way.legs[n - 1].off) ? `, stop ${leg.on.code}` : ''}` : way.legs.length > 1 ? `off at ${leg.off.name}` : 'no change';
@@ -426,7 +437,8 @@ function legList(way, screen) {
       pillOf(leg),
       el('div', {}, el('span', { class: 'ends' }, `To ${shortHeading(trip.heading)}, ${where}`),
         el('span', { class: 'meta' }, ...(n ? [changeText(way, screen)] : departureText(leg, trip, screen)))),
-      el('span', { class: 'figure' }, screen.at(expected(trip))));
+      el('span', { class: 'figure' }, screen.at(expected(trip))),
+      alertRows(alerts[n], screen.openAlert));
   });
   return el('ol', { class: 'line-list' }, ...rows, el('li', {},
     el('span', {}),
@@ -479,10 +491,12 @@ function otherRow(way, best, screen, onclick) {
   const known = isKnown(way);
   const start = best.legs[0].on;
   const place = first.on === start ? 'the stop' : isOtherPole(first.on, start) ? `stop ${first.on.code}` : first.on.name;
+  const alerts = screen.alerts(way).flat().length;
   const lines = [
     second ? `${screen.at(expected(trip))}, then ${screen.at(expected(likely(second)))}` : `${screen.at(expected(trip))}, no change`,
     second && likely(second).odds < (isRough(way) ? 0.75 : 0.9) ? `change ${caughtText(way)}` : null, // only when there is reason to worry
     known ? sureText(way, screen) : null,
+    alerts ? `${alerts} ${alerts === 1 ? 'alert' : 'alerts'}` : null,
   ].filter(Boolean);
   return el('li', {}, el('button', { type: 'button', 'data-key': keyOf(way), 'aria-haspopup': 'dialog', onclick },
     el('span', { class: 'pills' }, ...way.legs.map(pillOf)),

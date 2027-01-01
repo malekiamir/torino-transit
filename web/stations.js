@@ -1,25 +1,37 @@
 // Tells more about a line's stops: the cards that open on the map, and the list of all stops in order.
 
+import { alertRows } from './alerts.js';
+import { isNew } from './core/alerts.js';
 import { punctuality } from './core/board.js';
 import { byLine, clock, delayShown, delayText, el, minutes, shortHeading } from './format.js';
 import { endsOf } from './lines.js';
 
-/** What the card of a line says. `route` comes from the timetable, `stops` from core/line.js. */
-export const lineCard = (route, stops, count, openStops) => [
-  el('div', { class: 'card-head' }, el('span', { class: 'pill' }, route.line), el('strong', {}, endsOf(route))),
-  el('p', {}, stops.length ? `${stops.filter((one) => one.named).length} stops, ${onTheMap(route, count)}` : 'It does not run in the next two weeks.'),
-  stops.length ? el('div', { class: 'actions' }, el('button', { type: 'button', 'aria-haspopup': 'dialog', onclick: openStops }, 'All stops')) : null,
-];
+const MOST_ALERTS = 2; // new ones in the card of a line, or it would hide the map
+
+/** What the card of a line says. `route` comes from the timetable, `stops` from core/line.js, and `alerts` from core/alerts.js. */
+export function lineCard(route, stops, count, alerts, { openStops, openAlert, openAlerts }) {
+  const shown = alerts.filter((one) => isNew(one, Date.now() / 1000)).slice(0, MOST_ALERTS);
+  const button = (text, onclick) => el('button', { type: 'button', 'aria-haspopup': 'dialog', onclick }, text);
+  return [
+    el('div', { class: 'card-head' }, el('span', { class: 'pill' }, route.line), el('strong', {}, endsOf(route))),
+    el('p', {}, stops.length ? `${stops.filter((one) => one.named).length} stops, ${onTheMap(route, count)}` : 'It does not run in the next two weeks.'),
+    alertRows(shown, openAlert),
+    el('div', { class: 'actions' },
+      stops.length ? button('All stops', openStops) : null,
+      alerts.length > shown.length ? button(`Alerts (${alerts.length})`, openAlerts) : null),
+  ];
+}
 
 function onTheMap({ mode, suburban }, count) {
   if (count) return `${count} ${count === 1 ? 'vehicle' : 'vehicles'} on the map now`;
   return mode === 'metro' || suburban ? 'never seen live' : 'no vehicle on the map now';
 }
 
-/** What the card of a stop says. The lines and the next departures come from core/planner.js. */
-export const stopCard = ({ name, code, town }, { lines, next }) => [
+/** What the card of a stop says. The lines and the next departures come from core/planner.js, and `alerts` from core/alerts.js. */
+export const stopCard = ({ name, code, town }, { lines, next }, alerts, openAlert) => [
   el('div', { class: 'card-head' }, el('strong', {}, town && town !== 'Torino' ? `${name}, ${town}` : name)),
   el('p', {}, `Stop ${code}${lines.size ? `: ${lines.size > 1 ? 'lines' : 'line'} ${[...lines].sort(byLine).join(', ')}` : ''}`),
+  alertRows(alerts, openAlert),
   next.length ? el('ol', { class: 'line-list' }, ...next.map(departureRow)) : el('p', {}, 'Nothing leaves here any more today.'),
 ];
 

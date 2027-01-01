@@ -36,6 +36,8 @@ for variant in first hasty second dark; do
   echo "== $variant: $pictures"; cut -c 1-420 "$log"
 done
 cp ~/Library/Logs/DiagnosticReports/*.ips "$out/" 2> /dev/null
+# The log goes into a file first. Through a pipe, tail would wait for what runs in the simulator, which the alarm does not end.
 perl -e 'alarm 60; exec @ARGV' xcrun simctl spawn "$phone" log show --last 6m --style compact \
-  --predicate 'subsystem == "com.apple.WebKit"' 2> /dev/null | tail -n 6000 > "$out/webkit.log"
+  --predicate 'subsystem == "com.apple.WebKit"' > "$out/../webkit-all.log" 2> /dev/null
+tail -n 6000 "$out/../webkit-all.log" > "$out/webkit.log"
 xcrun simctl shutdown "$phone"

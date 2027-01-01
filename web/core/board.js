@@ -1,7 +1,7 @@
 // The live picture: where every vehicle is, how late it runs, and which ones are bunched up.
 
 import { dayStart } from './clock.js';
-import { AT_TERMINUS, direction, distance, flat, place } from './place.js';
+import { AT_TERMINUS, direction, distance, flat, place, turn } from './place.js';
 
 const EARLY = 60; // seconds before the planned time
 const LATE = 300;
@@ -22,7 +22,10 @@ export function punctuality(delay) {
 }
 
 export class Board {
-  /** Trips each vehicle was given, by vehicle. GTT drops late trips from its feed while they are still being driven. */
+  /**
+   * Trips each vehicle was given, by vehicle: { trip, zero, leg, delay, at, begun }, where it was at the latest look, and how
+   * many metres `at` along the path it was last. GTT drops late trips from its feed while they are still being driven.
+   */
   #given = new Map();
   /** How each vehicle last moved: { spot, course, seen }. */
   #moves = new Map();
@@ -70,13 +73,13 @@ export class Board {
     this.#given.set(fix.vehicle, given);
     for (const { trip: id, day } of reports) {
       const trip = this.timetable.trip(id);
-      if (trip && !given.has(id)) given.set(id, { trip, zero: dayStart(day), leg: 0, delay: 0 });
+      if (trip && !given.has(id)) given.set(id, { trip, zero: dayStart(day), leg: 0, delay: 0, at: null });
     }
     const listed = new Set(reports.map((report) => report.trip));
     const options = [];
     for (const [id, known] of given) {
-      const option = { ...known, listed: listed.has(id), ...place(known.trip, known.zero, fix) };
-      if (option.state === 'running' && this.#isReturning(known, option.leg, fix, way)) option.state = fix.at < known.zero + known.trip.times[0] ? 'waiting' : 'unknown';
+      const option = { ...known, listed: listed.has(id), ...this.#place(known, fix, way) };
+      if (option.state === 'running' && this.#isReturning(known, option.at, way)) option.state = fix.at < known.zero + known.trip.times[0] ? 'waiting' : 'unknown';
       const again = !option.listed && option.leg < known.leg - 1; // already on its next round
       const pastEnd = fix.at - known.zero - known.trip.times.at(-1);
       if (option.state === 'done' || again || pastEnd > REMEMBER) {
@@ -94,15 +97,30 @@ export class Board {
   }
 
   /**
+   * Places a vehicle on a trip it was given, like place(), and also tells how many metres `at` along the path it is; null if it
+   * is not on that. Where a path goes along a street twice, place() goes by the planned times. So a vehicle that stood there
+   * seemed to be now here and now there. Once it was seen on its path, it is therefore looked for near there first. And while it
+   * moves along its path, it counts for nothing that the compass points elsewhere, as in bends.
+   */
+  #place(known, fix, way, leg = known.leg) {
+    const { trip, zero } = known;
+    const path = this.timetable.path(trip.pattern);
+    const near = known.at === null ? null : path.onward(flat(fix), { at: known.at, leg, compass: fix.bearing }, ON_PATH);
+    const bearing = near && turn(way, near.course) <= ALONG ? way : fix.bearing;
+    const placed = place(trip, zero, { ...fix, bearing }, near);
+    const { at, off } = near ?? (placed.state === 'running' ? path.near(flat(fix), placed.leg) : {});
+    const isOn = off <= ON_PATH;
+    if (isOn) known.at = at;
+    return { ...(near && { leg: near.leg }), ...placed, at: isOn ? at : null };
+  }
+
+  /**
    * Whether a vehicle still has to come back from the trip before, along the same streets. GTT drops a late trip before it ends,
    * and then lists only the next one. That is not the case any more once the vehicle was seen to go along the path of this one.
    */
-  #isReturning(known, leg, fix, way) {
-    if (known.begun || way === undefined) return false;
-    const path = this.timetable.path(known.trip.pattern);
-    const { off, at } = path.near(flat(fix), leg);
-    if (off > ON_PATH) return false;
-    const turned = Math.abs(((way - path.course(at) + 540) % 360) - 180);
+  #isReturning(known, at, way) {
+    if (known.begun || way === undefined || at === null) return false;
+    const turned = turn(way, this.timetable.path(known.trip.pattern).course(at));
     known.begun = turned <= ALONG;
     return turned >= AGAINST;
   }
@@ -131,8 +149,8 @@ export class Board {
   #moved(v, fix) {
     const way = this.#wayOf(fix);
     if (!v.trip) return { ...v, ...this.#spot(fix, v.leaves ? { trip: v.given, state: 'waiting' } : null, way) };
-    const { state, leg } = place(v.trip, v.zero, fix);
-    const on = { trip: v.trip, state: 'running', leg: state === 'running' ? leg : v.leg };
+    const known = this.#given.get(fix.vehicle).get(v.trip.id);
+    const on = { trip: v.trip, leg: v.leg, ...this.#place(known, fix, way, v.leg), state: 'running' };
     return { ...v, ...this.#spot(fix, on, way), ...ahead(v.trip, v.zero, on.leg, v.delay) };
   }
 
@@ -149,15 +167,17 @@ export class Board {
   /**
    * Where a vehicle is, and which way it goes in degrees clockwise from north; undefined if nothing tells. On recordings, the
    * path of its trip was right more often than the heading GTT sends, and without a trip so was the way it had moved since the
-   * last look. For a vehicle on that path also the path itself, and how many metres `along` it.
+   * last look. For a vehicle on that path also the path itself, and how many metres `along` it. Some vehicles go back along it
+   * while GTT still lists the trip. They do not count as on it, or their markers would seem to drive backwards.
    */
   #spot(fix, on, way) {
     const here = flat(fix);
     const spot = { lat: fix.lat, lon: fix.lon, fix: fix.at, course: way ?? fix.bearing, path: null, along: null };
     const path = on && this.timetable.path(on.trip.pattern);
-    if (on?.state === 'running') {
-      const { off, at } = path.near(here, on.leg);
-      if (off <= ON_PATH) Object.assign(spot, { course: path.course(at), path, along: at });
+    if (on?.state === 'running' && on.at !== null) {
+      const course = path.course(on.at);
+      const isBack = turn(way, course) >= AGAINST && !(turn(fix.bearing, course) < AGAINST); // GTT may send no heading
+      if (!isBack) Object.assign(spot, { course, path, along: on.at });
     } else if (on?.state === 'waiting' && distance(here, on.trip.stops[0]) <= AT_TERMINUS) {
       spot.course = path.course(path.stops[0]); // the way it will leave
     }

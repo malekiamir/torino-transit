@@ -5,6 +5,7 @@ enum GTT {
     private static let addresses = [
         "vehicle_position": "https://percorsieorari.gtt.to.it/das_gtfsrt/vehicle_position.aspx",
         "trip_update": "https://percorsieorari.gtt.to.it/das_gtfsrt/trip_update.aspx",
+        "alerts": "https://percorsieorari.gtt.to.it/das_gtfsrt/alerts.aspx",
         "timetable": "https://www.gtt.to.it/open_data/gtt_gtfs.zip",
     ]
 

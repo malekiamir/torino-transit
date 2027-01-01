@@ -25,58 +25,65 @@ function street({ glides = false, trip = 'A', clock = 0 } = {}) {
 }
 const near = (a, b, by = 1) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
 
-test('a marker goes on along its path, first as planned and then as fast as the vehicle last went', () => {
+test('a marker goes on along its path as fast as the vehicle last went, and after 15 seconds as planned', () => {
   const { look, follow, marker } = street();
-  look([150, 750]);
+  look([150, 750]); // nobody knows yet how fast it goes, so it goes as planned: 300 metres in 40 seconds, and then 20 at the stop
   near(marker(150).metres, 750);
-  near(marker(160).metres, 800); // 300 metres a minute
+  near(marker(160).metres, 825);
   near(marker(160).course, 90);
   follow([160, 780]);
   near(marker(170).metres, 810); // it did 30 metres in ten seconds
+  near(marker(175).metres, 825);
+  near(marker(179).metres, 855);
   follow([163, 782]); // too soon after the last one to tell a speed, so the one before counts
   near(marker(173).metres, 782 + (10 * 32) / 13);
   follow([170, 782]);
-  near(marker(180).metres, 782); // it stands
+  near(marker(185).metres, 782); // it stands
+  near(marker(193).metres, 842);
 });
 
-test('a marker waits at the next stop, and nowhere when there has been no news for half a minute', () => {
+test('a marker waits 20 seconds at every stop, and for good when there has been no news for two minutes', () => {
   const { look, marker } = street();
   look([150, 840]);
-  near(marker(155).metres, 865);
-  near(marker(170).metres, 900);
-  const slow = street();
-  slow.look([150, 610]);
-  slow.follow([160, 620]);
-  near(slow.marker(190).metres, 650);
-  near(slow.marker(250).metres, 650);
+  for (const [time, metres] of [[154, 870], [158, 900], [178, 900], [198, 1050], [218, 1200], [238, 1200], [270, 1440], [271, 1440], [900, 1440]]) near(marker(time).metres, metres);
+  const fast = street();
+  fast.look([150, 700]);
+  fast.follow([160, 850]);
+  for (const [time, metres] of [[163, 895], [164, 900], [183, 900], [193, 972]]) near(fast.marker(time).metres, metres, 3); // no faster past a stop
 });
 
-test('a marker glides to where it should be, without a jump', () => {
+test('a marker that is behind catches up within seconds, without a leap', () => {
   const { look, follow, marker } = street({ glides: true });
   look([150, 610]);
-  near(marker(160).metres, 660);
-  follow([160, 700, 20]); // further on than thought, and a little beside the path
-  near(marker(160).metres, 660);
+  near(marker(160).metres, 685);
+  follow([160, 740, 20]); // further on than thought, and a little beside the path
+  near(marker(160).metres, 685);
   near(marker(160).aside, 0);
-  const speed = 9; // 90 metres in ten seconds
-  near(marker(160 + 1.5).metres, 700 + 1.5 * speed - 40 / Math.E);
-  near(marker(160 + 1.5).aside, 20 * (1 - 1 / Math.E));
-  near(marker(170).metres, 790);
+  const speed = 13; // 130 metres in ten seconds
+  near(marker(162.5).metres, 740 + 2.5 * speed - 55 / 2);
+  near(marker(165).metres, 740 + 5 * speed);
+  near(marker(161).aside, 10);
   near(marker(170).aside, 20);
+  follow([190, 1200]);
+  near(marker(190).metres, 900); // it still waits at the stop
+  near(marker(200).metres, 900 + 10 * (460 / 30 + 15)); // 15 metres per second faster than its vehicle, however far behind
 });
 
-test('a marker that went too far waits for its vehicle, and comes back slowly if that stands', () => {
+test('a marker that went too far waits for its vehicle, and never goes back', () => {
   const { look, follow, marker } = street({ glides: true });
   look([150, 640]);
-  near(marker(170).metres, 740);
-  follow([170, 700]); // 3 metres per second, not 5 as planned
-  near(marker(170).metres, 740);
-  near(marker(176).metres, 700 + 40 * Math.exp(-6 / 30));
-  near(marker(190).metres, 700 + 20 * 3); // the vehicle has come by
-  follow([190, 700]);
-  near(marker(190).metres, 760);
-  near(marker(220).metres, 700 + 60 / Math.E);
-  near(marker(400).metres, 700);
+  near(marker(170).metres, 790);
+  follow([170, 700]); // 3 metres per second, not 7.5
+  for (const time of [170, 175, 185, 190]) near(marker(time).metres, 790);
+  near(marker(200).metres, 700 + 15 * 3 + 15 * 7.5); // the vehicle has come by
+  follow([200, 700]);
+  for (const time of [200, 215, 220]) near(marker(time).metres, 857.5);
+  const seen = [];
+  for (const [time, metres] of [[214, 700], [228, 690], [242, 705], [256, 800], [270, 930]]) {
+    follow([time, metres]);
+    for (let later = 0; later < 14; later++) seen.push(marker(time + later).metres);
+  }
+  assert.ok(seen.every((metres, n) => !n || (metres >= seen[n - 1] - 0.01 && metres <= seen[n - 1] + 25)), seen.map(Math.round).join());
 });
 
 test('without gliding, a marker is where it should be at once', () => {
@@ -86,15 +93,15 @@ test('without gliding, a marker is where it should be at once', () => {
   near(marker(160).metres, 700);
 });
 
-test('a vehicle without a trip moves from one place to the next, and one that is far off jumps', () => {
+test('a vehicle without a trip moves from one place to the next as fast as it went there, and one that is far off jumps', () => {
   const { look, follow, marker } = street({ glides: true, trip: null });
   look([150, 610]);
   near(marker(170).metres, 610); // nobody knows its path
   assert.equal(marker(170).along, undefined);
-  follow([170, 700]);
-  near(marker(170).metres, 610);
-  near(marker(171.5).metres, 700 - 90 / Math.E);
-  near(marker(185).metres, 700);
+  follow([164, 750]);
+  near(marker(164).metres, 610);
+  near(marker(171).metres, 680);
+  near(marker(185).metres, 750);
   follow([190, 1200]);
   near(marker(190).metres, 1200);
 });
@@ -103,21 +110,46 @@ test('a position that cannot be right says nothing about the speed', () => {
   const { look, follow, marker } = street();
   look([150, 640]);
   follow([160, 1510]);
-  near(marker(170).metres, 1510 + 10 * 5); // as planned, not 87 metres per second
+  near(marker(170).metres, 1510 + 10 * 7.5); // as planned, not 87 metres per second
 });
+
+/** Shows vehicles on a path as core/board.js would describe them, once their trip is over also without it. */
+function onPath(path, trip) {
+  const motion = new Motion();
+  return {
+    see: (time, metres, leg) => {
+      const spot = { id: '2', fix: TEN + time, ...round(path.spot(metres)) };
+      const v = leg === undefined ? { ...spot, path: null, along: null, course: 7 } : { ...spot, path, along: metres, leg, trip };
+      motion.see({ at: TEN + time, vehicles: [v] }, TEN + time);
+    },
+    at: (time) => motion.at('2', TEN + time),
+    metres: (time) => path.near(flat(motion.at('2', TEN + time)), path.stops.length - 2).at,
+  };
+}
 
 test('where a path ends at its start, a marker takes the short way there and not the whole round', () => {
   const city = timetable();
   const [path, trip] = [city.path(2), city.trip('L')];
-  const motion = new Motion();
-  const see = (time, metres, leg) => {
-    const v = { id: '2', fix: TEN + time, path, along: metres, leg, trip, ...round(path.spot(metres)) };
-    motion.see({ at: TEN + time, vehicles: [v] }, TEN + time);
-  };
+  const { see, at } = onPath(path, trip);
   see(1190, path.stops[3] - 20, 2);
-  near(motion.at('2', TEN + 1200).along, path.stops[3]);
+  near(at(1200).along, path.stops[3]);
   see(1200, 30, 0);
-  near(motion.at('2', TEN + 1205).along, 30 + 5 * 5);
+  near(at(1205).along, 30 + 5 * (1500 / 280));
+});
+
+test('at the end of a trip the marker is not pulled back to its vehicle, but waits for it at the last stop', () => {
+  const city = timetable();
+  const { see, at, metres } = onPath(city.path(0), city.trip('A'));
+  see(570, 2820, 9);
+  near(at(590).along, 2970);
+  see(590, 2870); // near enough to the last stop for the trip to be over
+  near(metres(590), 2970);
+  assert.deepEqual([at(590).along, at(590).course], [undefined, 7]); // the path is not that of its trip any more
+  near(metres(640), 2970); // and does not go on by itself
+  see(604, 2990);
+  near(metres(620), 2990);
+  see(700, 2900); // it goes away
+  near(metres(730), 2900);
 });
 
 test('a phone whose clock is wrong shows the same after a few answers', () => {
@@ -144,8 +176,21 @@ test('markers that glide stay on the map when the clock turns out to be an hour 
 test('an answer that is slow to come is no reason to doubt the clock', () => {
   const { look, follow, marker } = street();
   look([140, 630], 8);
-  near(marker(148).metres, 630 + 8 * 5);
+  near(marker(148).metres, 630 + 8 * 7.5);
   follow([150, 680]);
   follow([160, 730], 6);
   near(marker(166).metres, 730 + 6 * 5);
+});
+
+test('while GTT sends the same answer again and again, the markers go on', () => {
+  const { look, follow, marker } = street({ glides: true });
+  look([150, 610]);
+  follow([160, 670]);
+  const seen = [];
+  for (let later = 2; later < 40; later += 2) {
+    follow([160, 670], later);
+    seen.push(marker(160 + later).metres);
+  }
+  assert.ok(seen.every((metres, n) => !n || metres >= seen[n - 1]), seen.map(Math.round).join());
+  near(seen.at(-1), 900);
 });

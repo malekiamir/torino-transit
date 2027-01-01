@@ -23,9 +23,13 @@ export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 /** The direction from one point to another, in degrees clockwise from north. */
 export const direction = (from, to) => ((Math.atan2(to.x - from.x, to.y - from.y) * 180) / Math.PI + 360) % 360;
 
+/** How far two directions are apart, in degrees; not a number if one of them is unknown. */
+export const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
 /** The spot nearest to a point on the straight line between two others: how far `along` it is, and how far `off` the point. */
 export function nearest(point, from, to) {
-  const [dx, dy] = [to.x - from.x, to.y - from.y];
+  const dx = to.x - from.x; // no arrays in here: finding the paths for the first look calls this about half a million times
+  const dy = to.y - from.y;
   const length = Math.hypot(dx, dy);
   const ahead = length && ((point.x - from.x) * dx + (point.y - from.y) * dy) / length;
   const along = Math.min(length, Math.max(0, ahead));
@@ -34,17 +38,18 @@ export function nearest(point, from, to) {
 }
 
 /**
- * Places a vehicle on a trip. `zero` is when the trip's service day starts. The state is one of:
+ * Places a vehicle on a trip. `zero` is when the trip's service day starts. `spot` is where on the trip the vehicle is, as
+ * Path.onward() tells it, if that is known. The state is one of:
  *   waiting  at the terminus, or still on the trip before this one
  *   running  between stop `leg` and the next, `delay` seconds behind the timetable
  *   done     at the last stop
  *   unknown  somewhere that does not fit the trip
  */
-export function place(trip, zero, fix) {
+export function place(trip, zero, fix, spot = null) {
   const { stops, times } = trip;
   const here = flat(fix);
   const now = fix.at - zero;
-  const best = closestLeg(trip, here, now, fix.bearing);
+  const best = spot ? rate(spot, trip, now, fix.bearing) : closestLeg(trip, here, now, fix.bearing);
   const secondHalf = now > (times[0] + times.at(-1)) / 2; // tells start from end where they are the same place
 
   if (distance(here, stops.at(-1)) <= AT_TERMINUS && secondHalf) return { state: 'done' };
@@ -55,16 +60,20 @@ export function place(trip, zero, fix) {
   return best.off <= OFF_ROUTE ? { state: 'running', ...best } : { state: 'unknown' };
 }
 
-/** The leg between two stops that fits best: close to the vehicle, near its planned time and in its direction. */
-function closestLeg({ stops, times }, here, now, bearing) {
+/** The leg between two stops that fits best. */
+function closestLeg(trip, here, now, bearing) {
   let best = { cost: Infinity };
-  for (let leg = 0; leg + 1 < stops.length; leg++) {
-    const [from, to] = [stops[leg], stops[leg + 1]];
-    const { along, share, off } = nearest(here, from, to);
-    const delay = now - times[leg] - share * (times[leg + 1] - times[leg]);
-    const against = Math.abs(((bearing - direction(from, to) + 540) % 360) - 180) > 100;
-    const cost = (off / 60) ** 2 + Math.min((delay / 300) ** 2, 9) + (against ? 4 : 0);
-    if (cost < best.cost) best = { leg, along, off, delay, against, cost };
+  for (let leg = 0; leg + 1 < trip.stops.length; leg++) {
+    const [from, to] = [trip.stops[leg], trip.stops[leg + 1]];
+    const option = rate({ leg, course: direction(from, to), ...nearest(here, from, to) }, trip, now, bearing);
+    if (option.cost < best.cost) best = option;
   }
   return best;
+}
+
+/** How well a spot on a leg fits: close to the vehicle, near its planned time and in its direction. */
+function rate({ leg, along, share, off, course }, { times }, now, bearing) {
+  const delay = now - times[leg] - share * (times[leg + 1] - times[leg]);
+  const against = turn(bearing, course) > 100;
+  return { leg, along, off, delay, against, cost: (off / 60) ** 2 + Math.min((delay / 300) ** 2, 9) + (against ? 4 : 0) };
 }

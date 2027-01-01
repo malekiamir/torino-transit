@@ -1,8 +1,9 @@
 // The app's data, all worked out on the phone: reads GTT's feeds, keeps the timetable current, and notes what it sees.
 
+import { Alerts } from './alerts.js';
 import { Board } from './board.js';
 import { dayNumber, dayOf, serviceDay } from './clock.js';
-import { readPositions, readTrips } from './feed.js';
+import { readAlerts, readPositions, readTrips } from './feed.js';
 import { History } from './history.js';
 import { Timetable } from './timetable.js';
 
@@ -11,6 +12,8 @@ const TOO_MANY_UNKNOWN = 0.01; // share of trips missing from the timetable befo
 const WEEK = 7; // days; an older timetable may be outdated, because GTT corrects the calendar, and the metro, which is never seen live
 const TRY_AGAIN = 3600; // seconds between looks for a new timetable
 const SOONER = 600; // the same after a download that broke off. Doubles each time, because it may always take 30 MB for nothing
+const HEAR_EVERY = 600; // seconds between questions for the alerts. They seldom change, and GTT always sends all of them, about 150 KB
+const HEAR_AGAIN = 60; // the same after one that failed
 const SAVED_TIMETABLE = 'timetable.json';
 const AT_ONCE = 20; // earlier looks to read together, because every trip to the phone's files takes a moment
 
@@ -24,7 +27,9 @@ export class Engine {
   #latest = 0; // when we last had GTT's latest one for sure
   #held = null; // what #latest was when earlier looks turned out to need a newer one
   #isAsking = false; // whether there is a new timetable
+  #hearAt = 0; // when to ask for the alerts again
   updating = false; // while it comes, which takes a while
+  alerts = null; // what GTT says about its lines and stops, once it has said so
 
   /**
    * `get(address, options)` fetches something, `files` keeps things on the phone, and `convert(version)` downloads
@@ -66,6 +71,23 @@ export class Engine {
   /** Only asks where the vehicles of the last look are by now, which is quick. Nothing of it goes into the record. */
   async follow(options) {
     return this.#board.follow(readPositions(await this.#fetch(FEEDS[0], options)));
+  }
+
+  /**
+   * Asks for GTT's alerts, if it is time to, and tells whether they have come. Nothing else needs them, so nobody has to wait for
+   * this, and it never fails.
+   */
+  async hear(now = Date.now() / 1000) {
+    if (!this.timetable || now < this.#hearAt) return false;
+    this.#hearAt = now + HEAR_AGAIN;
+    try {
+      this.alerts = new Alerts(readAlerts(await this.#fetch('alerts')), this.timetable, this.alerts);
+      this.#hearAt = now + HEAR_EVERY;
+      return true;
+    } catch (error) {
+      console.warn('no alerts:', error);
+      return false;
+    }
   }
 
   async #fetch(feed, options) {

@@ -45,6 +45,20 @@ from 1:00 to 4:30.
   one.
 - An open map takes about 1 MB of data a minute by day, and less in the evening.
 
+## What GTT announces
+
+GTT posts alerts about detours, closed stops and suspended lines, in Italian only. The app reads them every ten minutes and
+shows them where they matter:
+
+- **Trips** shows under each ride what GTT says about the stops where you get on and off, and what it posted about the line in
+  the last 7 days.
+- The card of a stop shows all alerts about it. The card of a line shows the two newest from the last 7 days, and if there are
+  more, a button opens them all.
+- The **Lines** tab opens the whole list, which was over 120 alerts long on 31 December 2026.
+
+Alerts do not change the advice. GTT gives the real times only in words, and a stop that it calls suspended may just have moved
+by 50 metres. So read the alert before you set out: tap it for the full text.
+
 ## What it learns
 
 Each time the phone looks, it notes for every vehicle the line, the stop it has passed and its exact delay, about 200 KB a
@@ -95,12 +109,15 @@ old or about to end, it asks GTT once an hour whether there is another.
 ## How live the map is
 
 The map asks GTT for new positions two seconds after each answer. More often would hardly help: every vehicle reports about
-every 7 seconds, and what arrives is 8 to 16 seconds old. So the marker goes on along the path of its trip, as fast as the
-vehicle last went, but no further than its next stop. If it went too far, it waits for the vehicle.
+every 14 seconds, and what arrives is 8 to 16 seconds old. So the marker goes on along the path of its trip: for 15 seconds as
+fast as the vehicle last went, then as planned, and it waits 20 seconds at every stop. If it is behind, it catches up within
+seconds, and if it went too far, it waits for the vehicle. When GTT is silent, it goes on for two minutes and then stands.
 
-On a recorded evening half of the markers were then less than 35 metres from their vehicle, and 9 out of 10 less than 115.
-With a look every 20 seconds and nothing in between, as in version 1.2, half of them were over 110 metres off. That counts the
-vehicles on the path of a known trip, about 5 out of 6. The others only glide to each new position.
+On half an hour recorded on 31 December 2026, half of the markers were less than 41 metres from their vehicle, and 9 out of 10
+less than 120. In version 1.3 half were less than 34 metres off, but a marker went back along its path 23 times an hour, by 10
+metres or more, and leapt by over 50 metres in one second 36 times an hour. Now it does the first about once in three days, and
+the second about once in five hours, mostly after GTT was silent. The distances count the vehicles on the path of a known trip,
+about 3 out of 4. The others only glide to each new position.
 
 Which trip a vehicle is on, and how late it runs, is worked out anew every 20 seconds.
 
@@ -125,7 +142,8 @@ tried yet.
   delays, and says so.
 - The figures for a line come only from the moments the phone looked: while the app is open, and whenever iOS refreshes
   the widget.
-- GTT does not say when a trip is dropped, so the advice assumes that every planned trip runs.
+- GTT announces only some of the trips it drops, and only in words. So the advice assumes that every planned trip runs, and
+  Trips shows new alerts about the line.
 - The metro counts as punctual. GTT's timetable of 24 December 2026 left it out from Tuesday to Thursday once the holidays were
   over, and that of 29 December had it again. If it goes missing once more, the app uses the metro times of the nearest day of
   the same kind.
@@ -139,7 +157,7 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 
 | Folder | Holds |
 |---|---|
-| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, finding and judging trips |
+| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, finding and judging trips, which alerts matter |
 | `web/` | the screens |
 | `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, draws the widget |
 | `ios/` | the same job in an app of its own |
@@ -147,7 +165,7 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 On GitHub, **Actions** offers two workflows. Both run on Macs, whose minutes cost build time in a private copy.
 
 - **Try the Scriptable version** uses the finished script on a Mac and in an iPhone simulator, and saves pictures of the
-  screens. A stand-in plays Scriptable's part, so a real iPhone can still differ. It takes about 5 minutes.
+  screens. A stand-in plays Scriptable's part, so a real iPhone can still differ. It takes about 10 minutes.
 - **Build** makes the app of its own, `TorinoTransit.ipa`, with [XcodeGen](https://github.com/yonaskolb/XcodeGen) and
   `project.yml`. It is not in use: installing it takes a paid Apple developer membership, or a tool that signs in with
   the owner's Apple password and has to renew the app every 7 days. `node make-timetable.mjs` puts GTT's current

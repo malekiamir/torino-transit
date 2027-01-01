@@ -3,7 +3,7 @@
 // Run it to open the app. As a widget on the Home Screen it also looks at the city whenever iOS refreshes it, so the app
 // learns about the hours in which it is closed.
 //
-// make-scriptable.mjs made this file. Everything happens on the phone. The app talks to GTT (live positions and the
+// make-scriptable.mjs made this file. Everything happens on the phone. The app talks to GTT (live positions, alerts and the
 // timetable), to openfreemap.org (the map) and once to unpkg.com (the library that draws the map), and to nobody else.
 
 const PAGE = '{{page}}';
@@ -13,6 +13,7 @@ const FEEDS = 'https://percorsieorari.gtt.to.it/das_gtfsrt';
 const GTT = {
   vehicle_position: `${FEEDS}/vehicle_position.aspx`,
   trip_update: `${FEEDS}/trip_update.aspx`,
+  alerts: `${FEEDS}/alerts.aspx`,
   timetable: 'https://www.gtt.to.it/open_data/gtt_gtfs.zip',
 };
 const GOING = 'gtt/vehicle_position'; // once the page asks for this, it has its timetable and works

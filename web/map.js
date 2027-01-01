@@ -57,6 +57,7 @@ export class LiveMap {
   #drawnAreas = null;
   #names = []; // the background's layers with names of streets and places
   #styled = false; // whether the background's style has come; without it nothing can be drawn
+  #isUnseen = true; // whether nobody has looked at the map since the last picture
   #failed = []; // what could not be fetched of the background: null for the style, or [source, tile]
 
   /** `onChoose` is called with { vehicle: id }, { stop } or { area: id } for what was tapped, and with {} for nothing. */
@@ -102,6 +103,7 @@ export class LiveMap {
     this.map.on('click', (event) => this.#pick(event.point));
     this.map.on('zoomend', () => this.#draw());
     darkMode.addEventListener('change', () => this.#loadStyle());
+    document.addEventListener('visibilitychange', () => (this.#isUnseen = true));
   }
 
   /** Fetches again what failed of the background, now that there is a connection. MapLibre itself does not. */
@@ -117,9 +119,12 @@ export class LiveMap {
     this.map.setStyle(STYLES[theme()], { diff: false });
   }
 
+  /** Shows a new picture. The markers glide to their new places, or are there at once if the map was not on the screen. */
   show(live) {
     this.live = live;
-    this.#motion.see(live, seconds(), { glides: !calm.matches });
+    const isOpen = this.map.getContainer().clientWidth > 0;
+    this.#motion.see(live, seconds(), { glides: isOpen && !this.#isUnseen && !calm.matches });
+    this.#isUnseen = !isOpen;
     this.#draw();
   }
 
@@ -152,12 +157,12 @@ export class LiveMap {
     this.#draw();
   }
 
-  /** Marks what is chosen, and with `zoom` goes there. */
-  choose(chosen, { zoom = false } = {}) {
+  /** Marks what is chosen, and with `zoom` goes there: to the middle of what the card leaves free, `covered` being its height. */
+  choose(chosen, { zoom = false, covered = 0 } = {}) {
     this.chosen = chosen;
     this.#draw();
     const spot = this.#spot();
-    if (spot && zoom) this.map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(15, this.map.getZoom()) });
+    if (spot && zoom) this.map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(15, this.map.getZoom()), offset: [0, -covered / 2] });
   }
 
   /** The chosen stop or vehicle. */
