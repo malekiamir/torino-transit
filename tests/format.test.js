@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ago, byLine, clock, delayShown, delayText, often, percent, shortHeading } from '../web/format.js';
+import { shortHeading } from '../web/core/timetable.js';
+import { ago, byLine, clock, delayShown, delayText, often, percent } from '../web/format.js';
 
 test('a destination is short, and it is a place', () => {
   const cases = {

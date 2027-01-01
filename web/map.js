@@ -6,7 +6,8 @@
 import { AttributionControl, GeolocateControl, LngLatBounds, Map as MapView, setWorkerUrl } from './vendor/maplibre-gl.mjs';
 import { addressOf } from './address.js';
 import { Motion } from './core/motion.js';
-import { apart, percent, shortHeading } from './format.js';
+import { shortHeading } from './core/timetable.js';
+import { apart, percent } from './format.js';
 import { arrow, beak, beakAt, dot, pill } from './markers.js';
 
 // MapLibre finds this file by itself only on pages that start with http, which the app's own do not. iOS can forget its
@@ -67,7 +68,7 @@ export class LiveMap {
     this.path = null; // { parts, stops } from core/line.js
     this.areas = null; // { kind, cells } instead of the vehicles
     this.line = null; // the only one that is shown
-    this.chosen = {}; // as onChoose gives it; a stop may come together with the vehicle whose path it is on
+    this.chosen = {}; // as onChoose gives it; a stop may come together with the vehicle whose path it is on, or be where it is awaited, `from`
     this.map = new MapView({
       container,
       style: STYLES[theme()],
@@ -157,12 +158,17 @@ export class LiveMap {
     this.#draw();
   }
 
-  /** Marks what is chosen, and with `zoom` goes there: to the middle of what the card leaves free, `covered` being its height. */
+  /**
+   * Marks what is chosen, and with `zoom` goes there: to the middle of what the card leaves free, `covered` being its height. A
+   * vehicle and the stop where it is awaited are both in sight then.
+   */
   choose(chosen, { zoom = false, covered = 0 } = {}) {
     this.chosen = chosen;
     this.#draw();
     const spot = this.#spot();
-    if (spot && zoom) this.map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(15, this.map.getZoom()), offset: [0, -covered / 2] });
+    if (!spot || !zoom) return;
+    if (chosen.from) this.#fit([spot, chosen.from].map(({ lat, lon }) => [lon, lat]), covered + 50);
+    else this.map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(15, this.map.getZoom()), offset: [0, -covered / 2] });
   }
 
   /** The chosen stop or vehicle. */
@@ -171,11 +177,12 @@ export class LiveMap {
     return this.chosen.stop ?? (vehicle && this.whereIs(vehicle));
   }
 
-  #fit(points) {
+  /** Shows all these points, above what the card covers at the `bottom`. */
+  #fit(points, bottom = 230) {
     if (!points.length) return;
     const bounds = new LngLatBounds();
     for (const point of points) bounds.extend(point);
-    this.map.fitBounds(bounds, { padding: { top: 120, bottom: 230, left: 50, right: 50 }, maxZoom: 15 });
+    this.map.fitBounds(bounds, { padding: { top: 120, bottom, left: 50, right: 50 }, maxZoom: 15 });
   }
 
   #pick(point) {
@@ -210,8 +217,9 @@ export class LiveMap {
   /** Draws the vehicles, and again once the fastest ones have moved by about a pixel. */
   #drawVehicles() {
     clearTimeout(this.#later);
-    const spot = this.#spot();
-    this.#put('chosen', spot ? [point(spot, { size: this.chosen.stop ? 16 : 26 })] : []);
+    const [spot, { stop, from: awaited }] = [this.#spot(), this.chosen];
+    const marked = spot ? [point(spot, { size: stop ? 16 : 26 }), awaited && point(awaited, { size: 16 })] : [];
+    this.#put('chosen', marked.filter(Boolean));
     if (this.areas) {
       for (const id of ['vehicles', 'headings', 'bunches']) this.#put(id, []);
       return;

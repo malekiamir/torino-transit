@@ -103,13 +103,6 @@ export const onDay = (iso) =>
 export const dayTime = (epoch) =>
   `${new Date(epoch * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Rome' })}, ${clock(epoch)}`;
 
-/**
- * 'Porta Susa, Corso Bolzano' is long for a list. GTT also puts what kind of trip it is before the place: 'Limitato, Piazza
- * Zara' ends early, at Piazza Zara.
- */
-export const shortHeading = (heading) =>
-  heading.match(/^(?:(?:limitato|diretto|navetta|prolun?gato|scolastico|circolare|linea|\d+|\w+ express)\b[^,]*, )?(?:destinazione; )?([^,]+)/i)?.[1] ?? heading;
-
 export const number = (value) => value.toLocaleString('en-GB');
 
 export function percent(share) {

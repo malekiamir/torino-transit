@@ -3,13 +3,12 @@
 import { alertRows, alertSheet } from './alerts.js';
 import { punctuality } from './core/board.js';
 import { dayNumber, dayOf, dayStart, kindOfDay, nextAt, serviceDay } from './core/clock.js';
-import { byLine, clock, delayShown, delayText, down, el, fill, minutes, often, onward, shortHeading } from './format.js';
+import { shortHeading } from './core/timetable.js';
+import { clock, delayShown, delayText, down, el, fill, minutes, often, onward } from './format.js';
+import { HERE, nameOf, placeList, same, saved, withDetails } from './places.js';
 
 const SAVED = 'trips.json';
 const RECENT = 6; // places offered again
-const POSITION_AGE = 60_000; // ms before asking where the phone is again
-const HERE = { here: true };
-const CITY = 'Torino';
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,26 +23,27 @@ export class Trips {
   #live;
   #isWaiting; // whether live delays are still on their way
   #planner;
+  #position;
   #wish = { from: HERE, to: null, when: 'now', by: '09:00', recent: [] }; // places as { name, town, codes }
   #loaded = null;
   #back = null; // the day on which the trip was turned around, to leave now; from the next one on it is as saved
   #unfolded = false; // whether the form is open although nothing is missing
   #day = null; // chosen by hand; otherwise the next one on which the time is still ahead
-  #position = null; // { at, place } or { at, refused }
   #latest = null; // { ways, screen } as last worked out
   #turn = 0; // the number of the latest show(); it ends those before it
 
   /**
    * `sheet` has open(title, content, later), where `later` gives title and content anew, update() and close(). `live()` gives
-   * the vehicles on the map, none without a connection.
+   * the vehicles on the map, none without a connection. `position` comes from position.js.
    */
-  constructor({ engine, planner, files, sheet, live, isWaiting }) {
+  constructor({ engine, planner, position, files, sheet, live, isWaiting }) {
     this.#engine = engine;
     this.#files = files;
     this.#sheet = sheet;
     this.#live = live;
     this.#isWaiting = isWaiting;
     this.#planner = planner;
+    this.#position = position;
     $('trips-title').addEventListener('click', ({ target }) => {
       if (!target.closest('button')) return;
       this.#unfolded = !this.#unfolded;
@@ -126,8 +126,22 @@ export class Trips {
     await (this.#loaded ??= this.#load()); // or it would overwrite the earlier trip
     Object.assign(this.#wish, this.#trip, more);
     this.#back = null;
-    this.#files.write(SAVED, JSON.stringify(this.#wish)).catch((error) => console.warn('this trip was not saved:', error));
+    this.#save();
     this.show();
+  }
+
+  #save() {
+    this.#files.write(SAVED, JSON.stringify(this.#wish)).catch((error) => console.warn('this trip was not saved:', error));
+  }
+
+  /** The places that were chosen lately, with this one on top if there is one. The Near me tab offers the same. */
+  async recent(place = null) {
+    await (this.#loaded ??= this.#load());
+    if (place) {
+      this.#wish.recent = withRecent(place, this.#wish.recent);
+      this.#save();
+    }
+    return this.#wish.recent;
   }
 
   #find(place) {
@@ -169,18 +183,11 @@ export class Trips {
     return { by, day: this.#day ?? day };
   }
 
-  /** Where the phone is: { place }, or { refused } if it may not or does not say. Then it is asked again the next time. */
+  /** Where the phone is: { place }, or { refused } if it may not or does not say. */
   async #whereAmI() {
-    if (this.#position?.place && Date.now() - this.#position.at < POSITION_AGE) return this.#position;
-    if (!this.#position) this.#say('Finding your position…');
-    const found = await new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        ({ coords }) => resolve({ place: this.#planner.placeAt(coords.latitude, coords.longitude) }),
-        ({ code }) => resolve({ refused: code === 1 }),
-      );
-    });
-    this.#position = { at: Date.now(), ...found };
-    return this.#position;
+    if (!this.#position.latest) this.#say('Finding your position…');
+    const { lat, lon, refused } = await this.#position.find();
+    return lat === undefined ? { refused } : { place: this.#planner.placeAt(lat, lon) };
   }
 
   // --- choosing a place ---
@@ -191,38 +198,15 @@ export class Trips {
     await this.#planner.prepare(Date.now() / 1000);
     const { from, to } = this.#trip;
     const other = end === 'from' ? to : from;
-    const list = el('ul', { class: 'bunch-list stops' });
-    const pick = (place) => () => {
+    const pick = (place) => {
       this.#sheet.close();
-      const recent = [place, ...this.#wish.recent.filter((one) => one.codes[0] !== place.codes?.[0])].filter((one) => one.codes).slice(0, RECENT);
       if (same(place, other)) this.#change({ from: to, to: from }); // turned around
-      else this.#change({ [end]: place, recent });
+      else this.#change({ [end]: place, recent: place.codes ? withRecent(place, this.#wish.recent) : this.#wish.recent });
     };
-    const option = (name, details, place) => el('li', {}, el('button', { type: 'button', onclick: pick(place) },
-      el('span', {}, el('strong', {}, name), el('small', {}, details))));
-    const fill = () => {
-      const text = field.value.trim();
-      if (text) {
-        const found = this.#planner.search(text);
-        const twice = (place) => found.some((one) => one !== place && one.name === place.name && one.town === place.town);
-        list.replaceChildren(...found.map((place) => option(nameOf(place), detailsOf(place, twice(place)), saved(place))));
-        if (!found.length) list.append(el('li', { class: 'note' }, 'No stop is called that.'));
-        return;
-      }
-      const options = [option('My position', 'where the phone is now', HERE)];
-      if (other?.codes) options.push(option(nameOf(other), 'turns the trip around', other));
-      for (const one of this.#wish.recent) {
-        const place = this.#planner.placeWith(one.codes);
-        if (place && !same(one, other)) options.push(option(nameOf(place), detailsOf(place), saved(place)));
-      }
-      list.replaceChildren(...options);
-    };
-    const field = el('input', {
-      class: 'field', type: 'search', placeholder: 'Stop name or number', 'aria-label': 'Stop name or number',
-      autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', oninput: fill,
-    });
-    fill();
-    this.#sheet.open(end === 'from' ? 'From' : 'To', el('div', {}, field, list));
+    const first = [[HERE, 'where the phone is now']];
+    if (other?.codes) first.push([other, 'turns the trip around']);
+    first.push(...withDetails(this.#wish.recent.filter((one) => !same(one, other)), this.#planner));
+    this.#sheet.open(end === 'from' ? 'From' : 'To', placeList(this.#planner, first, pick));
   }
 
   // --- answers ---
@@ -348,21 +332,9 @@ function answer(...parts) {
 
 // --- names ---
 
-const saved = ({ name, town, stops }) => ({ name, town, codes: stops.map((stop) => stop.code) });
-const same = (a, b) => Boolean(a && b && ((a.here && b.here) || (a.codes && b.codes && a.codes[0] === b.codes[0])));
+const withRecent = (place, recent) => [place, ...recent.filter((one) => one.codes[0] !== place.codes[0])].slice(0, RECENT);
 
 const nameIn = (place) => (place.here ? 'my position' : nameOf(place)); // within a sentence
-
-function nameOf(place) {
-  if (place.here) return 'My position';
-  return place.town && place.town !== CITY ? `${place.name}, ${place.town}` : place.name;
-}
-
-/** The lines that stop there, and the street when another place has the same name. */
-function detailsOf(place, twice = false) {
-  const lines = [...place.lines].sort(byLine).join(', ');
-  return twice && place.about ? `${place.about}: ${lines}` : lines;
-}
 
 function dayName(day) {
   const ahead = dayNumber(day) - dayNumber(serviceDay(Date.now() / 1000));

@@ -384,3 +384,10 @@ export function tidy(name) {
 
 /** 'Fermata 10 - RUBIANA' becomes 'Rubiana'. */
 export const stopLabel = (name) => tidy(name.replace(/^Fermata \S+ - /, ''));
+
+/**
+ * 'Porta Susa, Corso Bolzano' is long for a list. GTT also puts what kind of trip it is before the place: 'Limitato, Piazza
+ * Zara' ends early, at Piazza Zara.
+ */
+export const shortHeading = (heading) =>
+  heading.match(/^(?:(?:limitato|diretto|navetta|prolun?gato|scolastico|circolare|linea|\d+|\w+ express)\b[^,]*, )?(?:destinazione; )?([^,]+)/i)?.[1] ?? heading;
