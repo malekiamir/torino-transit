@@ -1,8 +1,8 @@
 # Torino Transit for the iPhone
 
 A live map of GTT's buses and trams in Turin. They move as they do in the streets, and each one shows which way it goes and
-how late or early it really is. The app also learns how the lines usually run, and tells you when to be at the stop. The
-phone does all the work by itself, without a computer, a server or an account.
+how late or early it really is. The app also lists what leaves near you. It learns how the lines usually run, and tells you
+when to be at the stop. The phone does all the work by itself, without a computer, a server or an account.
 
 It talks to GTT, to OpenFreeMap for the map, and once to unpkg.com for the library that draws the map.
 
@@ -40,10 +40,23 @@ from 1:00 to 4:30.
 - Tap a vehicle to see the path of its trip, and the stops ahead with the times it will be there.
 - The button at the top shows one line alone, with its path and all its stops. That also works for the metro and the suburban
   lines, whose vehicles GTT never shows.
-- Tap a stop on a path to see what leaves there next, live delays included.
+- Tap a stop on a path to see what leaves there next, live delays included, and how many stops away each vehicle is.
 - **Often late** and **Often early** show how often vehicles ran late or early in each part of the city, for all lines or for
   one.
 - An open map takes about 1 MB of data a minute by day, and less in the evening.
+
+## What leaves near you
+
+**Near me** lists what you can still catch on foot: the nearest stop first, and at each stop what leaves first.
+
+- Each row tells in how many minutes the next one leaves, and when the one after does. It also says how late the vehicle is and
+  how many stops away. If the line's number is hollow, nobody has seen the vehicle yet, and the time is the planned one.
+- Tap a departure to see its vehicle and your stop on the map. Tap a stop to open its card there.
+- Tap the title to look around another stop. You can find it by its name, or by the number on its sign.
+
+The app looks for stops within 500 metres, and within 1,200 if nothing leaves there in the next hour. Every trip appears only at
+the nearest stop where you can get on, or a line would come up again at each stop around you. What you would miss by more than a
+minute is left out. Your position stays on the phone and is not saved.
 
 ## What GTT announces
 
@@ -51,7 +64,7 @@ GTT posts alerts about detours, closed stops and suspended lines, in Italian onl
 shows them where they matter:
 
 - **Trips** shows under each ride what GTT says about the stops where you get on and off, and what it posted about the line in
-  the last 7 days.
+  the last 7 days. **Near me** does the same for the stops and lines around you.
 - The card of a stop shows all alerts about it. The card of a line shows the two newest from the last 7 days, and if there are
   more, a button opens them all.
 - The **Lines** tab opens the whole list, which was over 120 alerts long on 31 December 2026.
@@ -157,7 +170,7 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 
 | Folder | Holds |
 |---|---|
-| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, finding and judging trips, which alerts matter |
+| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, what leaves nearby, finding and judging trips, which alerts matter |
 | `web/` | the screens |
 | `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, draws the widget |
 | `ios/` | the same job in an app of its own |

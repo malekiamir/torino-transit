@@ -6,6 +6,7 @@ import { dayStart, kindOfTraffic, serviceDay } from './clock.js';
 import { distance, flat } from './place.js';
 import { DayPlan, firstFrom } from './plan.js';
 import { Stops } from './stops.js';
+import { shortHeading } from './timetable.js';
 import { at, Usual } from './usual.js';
 
 const TO_STOP = 500; // metres to walk to a stop
@@ -14,6 +15,9 @@ const ON_FOOT = 1000; // metres that are quicker to walk than to ride
 const UNSAID = 90; // seconds; a shorter walk is not on the screen, so what counts then is when to be at the stop
 const RECORD_AGE = 60; // seconds before the phone's record is read again, if there is more in it
 const OVERDUE = 3600; // seconds after its planned time that a vehicle may still come
+const GONE = 30; // seconds after which a departure is over
+const SOON = 3600; // seconds; what leaves later counts only if nothing leaves until then
+const HASTE = 60; // seconds that one may be late for a departure: people run, and the phone's position can be some metres off
 const SMALL_HOURS = 25 * 3600; // who asks from one at night on
 const MORNING = 8 * 3600; // needs the next day's trips up to this hour as well
 
@@ -34,8 +38,7 @@ export class Planner {
 
   /** Gets ready to answer. Quick when nothing has changed since the last time. */
   async prepare(now) {
-    this.#renew();
-    this.#stops ??= new Stops(this.#timetable);
+    this.#allStops();
     const { history } = this.#engine;
     if (!this.#usual || (history.added !== this.#added && now - this.#read > RECORD_AGE)) {
       [this.#read, this.#added] = [now, history.added];
@@ -55,13 +58,19 @@ export class Planner {
     this.#plans.clear();
   }
 
+  /** All stops of the timetable that counts now. */
+  #allStops() {
+    this.#renew();
+    return (this.#stops ??= new Stops(this.#timetable));
+  }
+
   search(text) {
-    return this.#stops.search(text);
+    return this.#allStops().search(text);
   }
 
   /** A place saved earlier as the numbers of its stops; null if GTT has given all of them up. */
   placeWith(codes) {
-    return this.#stops.withCodes(codes);
+    return this.#allStops().withCodes(codes);
   }
 
   /** The place at a point on the map, such as where the phone is. */
@@ -116,29 +125,71 @@ export class Planner {
 
   /**
    * Which lines stop somewhere today, and the next departures, soonest first: { lines, next: [{ line, heading, planned, delay,
-   * at }] }. The times are epoch seconds, and `delay` is null when the vehicle has not been seen.
+   * at, away, vehicle }] }. The times are epoch seconds, and `delay` and `vehicle` are null when nobody has seen it. Once it is on
+   * its way, it is so many stops `away`, and 1 means that this one is its next.
    */
   departures(stop, { now, live = [], most = 4 }) {
     this.#renew();
-    const today = serviceDay(now);
-    const zero = dayStart(today);
-    const vehicles = underway(live, now);
+    const today = this.#today(now, live);
     const known = this.#timetable.stops.find(({ code }) => code === stop.code); // `stop` may be from an earlier timetable
-    const calls = this.#planOf(today, now - zero).calls(known);
+    const calls = today.plan.calls(known);
+    return { lines: new Set(calls.map(({ course }) => course.line)), next: this.#leaving(calls, now - GONE, today, most).slice(0, most) };
+  }
+
+  /**
+   * What one can still catch on foot from a place, stop by stop and the nearest first: { stops: [{ stop, walk, next }], within,
+   * later }. The walk takes so many seconds. `next` has one departure for each line and where it goes, as departures() gives them,
+   * and `then` is when the one after leaves, or null. A trip counts only at the nearest stop where one can get on. If that one
+   * may be closed, which `isDoubtful(stop)` tells, the trip counts at the next one as well.
+   *
+   * It looks `within` so many metres, and further if nothing leaves there within the hour, and for what leaves `later` if that
+   * does not help. Without any stop, `within` is null.
+   */
+  nearby(place, { now, live = [], isDoubtful = () => false }) {
+    const all = this.#allStops();
+    const today = this.#today(now, live);
+    const search = (metres, until) => {
+      const passed = new Set(); // the courses that a nearer stop has
+      return all.near(place, metres).flatMap(({ stop, walk }) => {
+        const calls = today.plan.calls(stop).filter(({ course }) => !passed.has(course));
+        const leaving = this.#leaving(calls, now + Math.max(walk - HASTE, -GONE), today);
+        const ways = [...Map.groupBy(leaving, ({ line, heading }) => `${line} ${shortHeading(heading)}`).values()].filter(([first]) => first.at <= until);
+        if (!isDoubtful(stop)) for (const { course } of ways.flat()) passed.add(course);
+        return ways.length ? [{ stop, walk, next: ways.map(([first, second]) => ({ ...first, then: second?.at ?? null })) }] : [];
+      });
+    };
+    for (const later of [false, true]) {
+      for (const within of [TO_STOP, TO_FAR_STOP]) {
+        const stops = search(within, later ? Infinity : now + SOON);
+        if (stops.length) return { stops, within, later };
+      }
+    }
+    return { stops: [], within: all.near(place, TO_FAR_STOP).length ? TO_FAR_STOP : null, later: true };
+  }
+
+  /** What counts at a moment: the plan of that day, when it started, and the vehicles that are on their way. */
+  #today(now, live) {
+    const day = serviceDay(now);
+    const zero = dayStart(day);
+    return { plan: this.#planOf(day, now - zero), zero, vehicles: underway(live, now) };
+  }
+
+  /** What leaves from a moment on, soonest first. `calls` are the courses of a stop, and each one gives so many trips at most. */
+  #leaving(calls, from, { zero, vehicles }, most = 4) {
     const found = [];
     for (const { course, n } of calls) {
       if (n === course.stops.length - 1) continue; // nobody gets on there
-      for (let t = firstFrom(course, n, now - zero - OVERDUE), more = most; t < course.trips.length && more; t++) {
+      for (let t = firstFrom(course, n, from - zero - OVERDUE), more = most; t < course.trips.length && more; t++) {
         const trip = course.trips[t];
-        const vehicle = vehicles.get(trip.id);
+        const { id = null, leg, delay = null } = vehicles.get(trip.id) ?? {};
         const planned = zero + trip.start + trip.times[n];
-        const at = planned + (vehicle?.delay ?? 0);
-        if (vehicle?.leg >= n || at < now - 30) continue; // it has left
-        found.push({ line: course.line, heading: trip.heading, planned, delay: vehicle?.delay ?? null, at });
+        const at = planned + (delay ?? 0);
+        if (leg >= n || at < from) continue; // it has left
+        found.push({ course, line: course.line, heading: trip.heading, planned, delay, at, away: leg >= 0 ? n - leg : null, vehicle: id });
         more--;
       }
     }
-    return { lines: new Set(calls.map(({ course }) => course.line)), next: found.sort((a, b) => a.at - b.at).slice(0, most) };
+    return found.sort((a, b) => a.at - b.at);
   }
 
   /**
@@ -195,14 +246,14 @@ export class Planner {
 }
 
 /**
- * What is known by now about the trips of vehicles on the map: trip's id -> { leg, delay }. One that should have left its
- * terminus gets later by the minute, and its leg is -1.
+ * What is known by now about the trips of vehicles on the map: trip's id -> { id, leg, delay }, with the id of the vehicle. One
+ * that should have left its terminus gets later by the minute, and its leg is -1.
  */
 function underway(live, now) {
   const trips = new Map();
-  for (const { given, leg, delay, leaves } of live) {
-    if (leg !== undefined) trips.set(given.id, { leg, delay });
-    else if (leaves < now) trips.set(given.id, { leg: -1, delay: now - leaves });
+  for (const { id, given, leg, delay, leaves } of live) {
+    if (leg !== undefined) trips.set(given.id, { id, leg, delay });
+    else if (leaves < now) trips.set(given.id, { id, leg: -1, delay: now - leaves });
   }
   return trips;
 }

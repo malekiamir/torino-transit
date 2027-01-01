@@ -46,6 +46,16 @@
       </div>
     </section>
 
+    <section id="near-view" class="view scroll" aria-labelledby="near-title" hidden>
+      <div class="page">
+        <div class="trip-head">
+          <h1 id="near-title">Near me</h1>
+        </div>
+        <p id="near-note" class="note" role="status"></p>
+        <div id="near-list"></div>
+      </div>
+    </section>
+
     <section id="trips-view" class="view scroll" aria-labelledby="trips-title" hidden>
       <div class="page">
         <div class="trip-head">
@@ -118,10 +128,16 @@
         <p>The tip of a marker points the way its vehicle goes, or will go when it leaves the terminus. Without a tip,
           nobody knows yet.</p>
         <p>Tap a vehicle to see the path of its trip and the stops ahead. The button at the top shows one line alone,
-          with its path and stops. Tap a stop to see what leaves there next.</p>
+          with its path and stops. Tap a stop to see what leaves there next, and how many stops away it is.</p>
         <p>“Often late” and “Often early” colour the areas in which this phone has seen vehicles at least 30 times. An
           area is 450 metres wide, or 900 as long as the phone has seen too little. The colour tells how vehicles ran
           when they passed, not where they lost or gained the time.</p>
+        <h2>Near me</h2>
+        <p>The list shows what you can still catch on foot from the stops within 500 metres, or within 1,200 if nothing leaves
+          there in the next hour. What you would miss by more than a minute is left out. Every trip appears only at the
+          nearest stop where you can get on.</p>
+        <p>If the number of a line is hollow, nobody has seen the vehicle yet, and the time is the planned one.</p>
+        <p>Tap the title to look around another stop. Your position stays on this phone and is not saved.</p>
         <h2>The figures per line</h2>
         <p>GTT does not publish how late each line ran, so the app keeps its own record. It notes the delays every 20
           seconds while it is open, <span id="while-closed">and now and then when iOS lets it in the background</span>. A trip counts
@@ -141,8 +157,9 @@
         <p>Walks are guessed: 4.5 km/h, along streets a quarter longer than the straight line.</p>
         <h2>Alerts</h2>
         <p>GTT announces detours, closed stops and suspended lines, in Italian only. The app asks for these alerts every ten
-          minutes. Trips shows all that are about the stops where you get on and off, and what is new about the lines. On the
-          map, the cards of stops and lines show them too. The whole list is at the top of the Lines tab.</p>
+          minutes. Trips shows all that are about the stops where you get on and off, and what is new about the lines. Near me
+          does the same for what is around you. On the map, the cards of stops and lines show them too. The whole list is at
+          the top of the Lines tab.</p>
         <p>New means that GTT posted it in the last 7 days. The date tells when that was, not when it begins or ends: GTT says
           so only in the text.</p>
         <p>Alerts do not change the advice. A stop that GTT calls suspended may just have moved by a few metres, so read
@@ -168,6 +185,10 @@
     <button type="button" data-view="map" aria-current="page">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
       Map
+    </button>
+    <button type="button" data-view="near">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4 3.5 10.8l7 2.7 2.7 7Z"/></svg>
+      Near me
     </button>
     <button type="button" data-view="trips">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="5.5" r="2"/><path d="M8 18.5h6.5a3.25 3.25 0 0 0 0-6.5h-5a3.25 3.25 0 0 1 0-6.5H16"/></svg>

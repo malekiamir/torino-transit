@@ -13,6 +13,8 @@ import { ago, apart, byLine, clock, dayTime, delayText, el, fill, modeName, numb
 import { ENOUGH, hourChart } from './hours.js';
 import { endsOf, renderLines } from './lines.js';
 import { LiveMap, STEPS } from './map.js';
+import { Near } from './near.js';
+import { Position } from './position.js';
 import { lineCard, stopCard, stopList, stopsAhead } from './stations.js';
 import { Trips } from './trips.js';
 
@@ -121,6 +123,7 @@ async function follow() {
 function render() {
   if (state.view === 'trips') trips.show();
   if (sheet.open) return void updateSheet();
+  if (state.view === 'near') near.show();
   renderCard();
   renderBunchButton();
   if (engine.timetable) renderFigures();
@@ -137,6 +140,7 @@ function wake() {
   state.isWaiting = !onTheMap().length; // until the first look has an answer or fails
   renderNotice();
   if (state.view === 'trips') trips.show(); // GTT may take a while to answer, and what is there may be old
+  if (state.view === 'near' && !sheet.open) near.show();
   looking?.then(refresh); // this look has slept along with the phone, so it may well fail now
   refresh();
   timer = setInterval(refresh, LOOK_EVERY);
@@ -203,11 +207,13 @@ function lineOf(line) {
   return lookedUp;
 }
 
-/** Draws the path of the chosen vehicle's trip, or else of the chosen line. */
+/** Draws the path of the chosen vehicle's trip, or else of the chosen line, or else the chosen stop alone. */
 function showPath(options) {
   const v = chosenVehicle();
   const line = v?.line ?? map.line;
-  map.showPath((v && tripDrawing(engine.timetable, v, map.whereIs(v, 1).along)) ?? (line ? lineOf(line).drawing : null), options);
+  const { stop } = state.chosen;
+  map.showPath((v && tripDrawing(engine.timetable, v, map.whereIs(v, 1).along))
+    ?? (line ? lineOf(line).drawing : stop ? { parts: [], stops: [{ stop, end: true, named: true }] } : null), options);
 }
 
 /** The card at the bottom tells about the chosen stop, vehicle or area, or else about the chosen line. */
@@ -246,6 +252,17 @@ const openAlert = (one) => openSheet(...alertSheet(one));
 function goTo(stop) {
   sheet.close();
   choose({ ...state.chosen, stop }, { zoom: true });
+}
+
+/**
+ * Shows on the map what leaves from a stop: the vehicle on its path to there, as long as somebody sees it, and otherwise the stop
+ * alone.
+ */
+function goToDeparture({ stop, line, vehicle }) {
+  const isSeen = Boolean(vehicle) && onTheMap().some((v) => v.id === vehicle);
+  openView('map');
+  showOnMap({ show: 'now', line: !line || line === map.line ? map.line : null });
+  choose(isSeen ? { vehicle, from: stop } : { stop }, { zoom: true });
 }
 
 function vehicleCard(v) {
@@ -414,9 +431,14 @@ $('show-bunches').addEventListener('click', () => {
   openSheet('Running too close together', el('ul', { class: 'bunch-list' }, ...rows));
 });
 
-// --- trips ---
+// --- near me and trips ---
 
-const trips = new Trips({ engine, planner, files, live: onTheMap, isWaiting: () => state.isWaiting, sheet: { open: openSheet, update: updateSheet, close: () => sheet.close() } });
+const shared = {
+  engine, planner, position: new Position(), live: onTheMap, isWaiting: () => state.isWaiting,
+  sheet: { open: openSheet, update: updateSheet, close: () => sheet.close() },
+};
+const trips = new Trips({ ...shared, files });
+const near = new Near({ ...shared, recent: (place) => trips.recent(place), openMap: goToDeparture });
 
 // --- lines and about ---
 
@@ -475,17 +497,18 @@ function openView(view) {
   state.view = view;
   document.querySelector('.tabs [aria-current]').removeAttribute('aria-current');
   document.querySelector(`.tabs [data-view="${view}"]`).setAttribute('aria-current', 'page');
-  for (const one of ['map', 'trips', 'lines', 'about']) $(`${one}-view`).hidden = one !== view;
+  for (const one of ['map', 'near', 'trips', 'lines', 'about']) $(`${one}-view`).hidden = one !== view;
   if (view === 'map') {
     map.resize();
     follow();
   }
+  if (view === 'near') near.show();
   if (view === 'trips') trips.show();
   if (engine.timetable) renderFigures();
 }
 
 // The app opens with the tab that was used last. About is not one to come back to.
-const LAST_TAB = 'tab.json';
+const LAST_TAB = 'last-tab.json'; // not tab.json as up to 1.4: if that names a tab they do not have, none of theirs works any more
 let isTouched = false;
 for (const tab of document.querySelectorAll('.tabs button')) {
   tab.addEventListener('click', () => {
@@ -495,4 +518,8 @@ for (const tab of document.querySelectorAll('.tabs button')) {
     if (view !== 'about') files.write(LAST_TAB, JSON.stringify(view)).catch((error) => console.warn('this tab was not remembered:', error));
   });
 }
-files.read(LAST_TAB).then((text) => text && !isTouched && openView(JSON.parse(text))).catch((error) => console.warn('no earlier tab:', error));
+files.read(LAST_TAB).then((text) => {
+  const view = text && JSON.parse(text);
+  const isKnown = Boolean(document.querySelector(`.tabs [data-view="${view}"]`)); // a later version may have more of them
+  if (isKnown && !isTouched) openView(view);
+}).catch((error) => console.warn('no earlier tab:', error));

@@ -3,7 +3,8 @@
 import { alertRows } from './alerts.js';
 import { isNew } from './core/alerts.js';
 import { punctuality } from './core/board.js';
-import { byLine, clock, delayShown, delayText, el, minutes, shortHeading } from './format.js';
+import { shortHeading } from './core/timetable.js';
+import { byLine, clock, delayShown, delayText, el, minutes } from './format.js';
 import { endsOf } from './lines.js';
 
 const MOST_ALERTS = 2; // new ones in the card of a line, or it would hide the map
@@ -35,13 +36,20 @@ export const stopCard = ({ name, code, town }, { lines, next }, alerts, openAler
   next.length ? el('ol', { class: 'line-list' }, ...next.map(departureRow)) : el('p', {}, 'Nothing leaves here any more today.'),
 ];
 
-function departureRow({ line, heading, planned, delay, at }) {
+const departureRow = (one) => el('li', {},
+  departurePill(one),
+  el('div', {}, el('span', { class: 'ends' }, `To ${shortHeading(one.heading)}`), el('span', { class: 'meta' }, ...departureState(one))),
+  el('span', { class: 'figure' }, clock(one.at)));
+
+/** The line of a departure from core/planner.js. It is hollow as long as nobody has seen the vehicle. */
+export const departurePill = ({ line, delay }) => el('span', { class: `pill${delay === null ? ' unseen' : ''}` }, line);
+
+/** How late a departure is, and how far away its vehicle, or that nobody has seen it. */
+export function departureState({ planned, delay, at, away }) {
+  if (delay === null) return ['planned'];
   const off = delayShown(planned, at);
-  return el('li', {},
-    el('span', { class: 'pill' }, line),
-    el('div', {}, el('span', { class: 'ends' }, `To ${shortHeading(heading)}`),
-      el('span', { class: 'meta' }, ...(delay === null ? ['planned'] : [el('i', { class: `dot ${punctuality(delay)}` }), off ? `${delayText(off)}, planned ${clock(planned)}` : 'On time']))),
-    el('span', { class: 'figure' }, clock(at)));
+  const where = away ? `${away} ${away === 1 ? 'stop' : 'stops'} away` : off ? `planned ${clock(planned)}` : null; // there is no room for both
+  return [el('i', { class: `dot ${punctuality(delay)}` }), [delayText(off), where].filter(Boolean).join(', ')];
 }
 
 /**

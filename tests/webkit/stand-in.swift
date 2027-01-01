@@ -267,6 +267,17 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         try await picture("late")
         _ = try await page("document.querySelector('input[name=show][value=now]').click()")
 
+        // What leaves around here, and the vehicle of the first one that somebody sees. Late at night there may be none.
+        _ = try await page("document.querySelector('[data-view=near]').click()")
+        try await until("what leaves near here", seconds: 20) {
+            try await self.page("return !!document.querySelector('#near-list :is(li, .card)')") as? Bool == true
+        }
+        print("near:", try await page("return document.getElementById('near-view').innerText.slice(0, 200)") ?? "none")
+        try await picture("near")
+        _ = try await page("const rows = '#near-list li > button'; (document.querySelector(`${rows}:has(.dot)`) ?? document.querySelector(rows))?.click()")
+        try await Task.sleep(for: .seconds(2))
+        try await picture("departure")
+
         // A trip from here to a stop that is looked up by its name.
         _ = try await page("document.querySelector('[data-view=trips]').click()")
         _ = try await page("document.getElementById('trip-to').click()")

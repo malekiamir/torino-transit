@@ -196,11 +196,77 @@ test('the next departures from a stop, with live delays, and without what has le
   const live = (id, more) => ({ given: { id }, ...more });
   assert.deepEqual(board(103, 600, live('A', { leg: 1, delay: 540 }), live('B', { leaves: TEN + 600 })).slice(0, 2), [['4', 'Est', 12, 540], ['4', 'Est', 13, null]]);
   assert.deepEqual(board(103, 100, live('A', { leg: 3, delay: -90 }))[0], ['4', 'Est', 13, null]); // it was early and has left
+  const away = (...live) => p.departures(at(103), { now: TEN + 600, live }).next[0].away;
+  assert.deepEqual([away(live('A', { leg: 1, delay: 540 })), away(live('A', { leg: 2, delay: 540 })), away(live('B', { leaves: TEN + 590 })), away()], [2, 1, null, null]);
   assert.deepEqual(board(110, 0), [['4', 'Ovest', 20, null]]); // nobody gets on where the others end
   assert.deepEqual(board(111, 0), [['9', 'Giro', 700 / 60, null]]);
   assert.deepEqual([...p.departures(at(105), { now: TEN }).lines].sort(), ['4', '9']);
   const saturday = p.departures(at(105), { now: TEN + 4 * 86_400 });
   assert.deepEqual([saturday.lines.size, saturday.next], [0, []]);
+});
+
+/** What leaves near a spot on the street of line 4, as { 103: ['4 Est 3 13'] }: the minutes until the next one and the one after. */
+function around(p, spot, now, { metresAside = 0, ...more } = {}) {
+  const { lat, lon } = along(spot, metresAside);
+  const { stops, ...rest } = p.nearby(p.placeAt(lat, lon), { now: TEN + now, ...more });
+  const wait = (at) => Math.round((at - TEN - now) / 60);
+  return { ...rest, stops: Object.fromEntries(stops.map(({ stop, next }) => [`at ${stop.code}`, next.map((one) => [one.line, one.heading, wait(one.at), one.then && wait(one.then)].join(' '))])) };
+}
+
+test('near a place, each trip counts at the nearest stop where one can get on, and one row tells a line and where it goes', async () => {
+  const { planner: p } = await planner();
+  // Stops 2, 3 and 4 are within 500 metres, and every trip of line 4 calls at all of them.
+  assert.deepEqual(around(p, 3.1, 0), { stops: { 'at 103': ['4 Est 3 13', '4 Ovest 27 '] }, within: 500, later: false });
+  // At the end of the street nobody gets on a trip to the east, but at the stop before it, one can.
+  assert.deepEqual(around(p, 10, 0).stops, { 'at 110': ['4 Ovest 20 '], 'at 109': ['4 Est 9 19'] });
+  // Line 9 leaves from stop 0 as well. Trips to the west end there, so they count at the stop before.
+  assert.deepEqual(around(p, 0, 0).stops, { 'at 100': ['4 Est 0 10', '9 Giro 0 '], 'at 101': ['4 Ovest 29 '] });
+});
+
+test('near a place, the nearest stop comes first, and the walk is in seconds', async () => {
+  const { planner: p } = await planner({ more: { patterns: [[0, 1, 2, 3], stored().patterns[1], stored().patterns[2]], times: [[0, 60, 120, 180], stored().times[0], stored().times[1]], trips: {
+    A: [0, 0, 0, 0, 0, ten, 0], W: [0, 1, 1, 1, 1, ten + 300, 0], L: [1, 0, 2, 2, 2, ten, 0],
+  } } });
+  const { stops } = p.nearby(p.placeAt(along(2.6).lat, along(2.6).lon), { now: TEN });
+  // The trips to the east end at stop 3, so the nearest stop for them is the second.
+  assert.deepEqual(stops.map(({ stop, walk, next }) => [stop.code, walk, next.map((one) => one.heading)]), [[103, 120, ['Ovest']], [102, 180, ['Est']]]);
+});
+
+test('near a place, only what one can still catch on foot is listed, or misses by less than a minute', async () => {
+  const { planner: p } = await planner();
+  // Half way between stops 3 and 4 one walks for 150 seconds. The trip of 10:00 leaves stop 3 at 10:03.
+  const first = (spot, now) => Object.values(around(p, spot, now).stops)[0][0];
+  assert.deepEqual([first(3.49, 0), first(3.49, 80), first(3.49, 100)], ['4 Est 3 13', '4 Est 2 12', '4 Est 11 21']);
+  assert.deepEqual([first(3, 205), first(3, 215)], ['4 Est 0 10', '4 Est 9 19']); // right at the stop, it has gone after half a minute
+});
+
+test('near a place, live delays count, and tell which vehicle it is', async () => {
+  const { planner: p } = await planner();
+  const live = [{ id: '7', given: { id: 'A' }, leg: 1, delay: 240 }, { id: '8', given: { id: 'B' }, leaves: TEN + 600 }];
+  const { lat, lon } = along(3);
+  const [{ next: [one] }] = p.nearby(p.placeAt(lat, lon), { now: TEN + 300, live }).stops;
+  assert.deepEqual([one.vehicle, one.delay, one.away, one.at - TEN, one.then - TEN], ['7', 240, 2, 420, 780]);
+  const [{ next: [other] }] = p.nearby(p.placeAt(lat, lon), { now: TEN + 500, live }).stops;
+  assert.deepEqual([other.vehicle, other.delay, other.at - TEN], [null, null, 780]); // it waits for its time, so nobody knows more than the timetable
+  const [{ next: [late] }] = p.nearby(p.placeAt(lat, lon), { now: TEN + 660, live: [live[1]] }).stops;
+  assert.deepEqual([late.vehicle, late.delay, late.away, late.at - TEN], ['8', 60, null, 840]); // it should have left
+});
+
+test('near a place, trips also count at the next stop if the nearest one may be closed', async () => {
+  const { planner: p } = await planner();
+  const isDoubtful = ({ code }) => code === 103;
+  assert.deepEqual(around(p, 3.1, 0, { isDoubtful }).stops, { 'at 103': ['4 Est 3 13', '4 Ovest 27 '], 'at 104': ['4 Est 4 14', '4 Ovest 26 '] });
+});
+
+test('near a place, it looks further if nothing leaves within the hour, and then later', async () => {
+  const { planner: p } = await planner();
+  // 700 metres beside the street. The corner where line 9 stops is 30 metres further away than stop 3.
+  const aside = (now) => around(p, 3, now, { metresAside: 700 });
+  assert.deepEqual(aside(0), { stops: { 'at 103': ['4 Est 13 23', '4 Ovest 27 '], 'at 111': ['9 Giro 12 '] }, within: 1200, later: false });
+  assert.deepEqual(around(p, 3, -7200), { stops: { 'at 103': ['4 Est 123 133', '4 Ovest 147 '] }, within: 500, later: true });
+  assert.deepEqual(aside(-7200), { stops: { 'at 103': ['4 Est 123 133', '4 Ovest 147 '], 'at 111': ['9 Giro 132 '] }, within: 1200, later: true });
+  assert.deepEqual(around(p, 3, 3 * 3600), { stops: {}, within: 1200, later: true }); // nothing leaves any more
+  assert.deepEqual(around(p, 3, 0, { metresAside: 3000 }), { stops: {}, within: null, later: true }); // there is no stop
 });
 
 test('a vehicle that should have left its terminus is still to come, and gets later by the minute', async () => {
