@@ -298,10 +298,13 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             """)
         print("a file with the wrong fingerprint is refused:", refused ?? "?")
 
-        // What iOS does to pages in the background when memory is short.
+        // What iOS does to pages in the background when memory is short. WebKit has a method for that, but on macOS 26.3 it leaves
+        // the process alive and the web view stuck, so this ends the process from outside.
         try await Task.sleep(for: .seconds(max(0, 21 - Date().timeIntervalSince(start))))
         let before = loads
-        web.perform(NSSelectorFromString("_killWebContentProcess"))
+        guard let process = web.value(forKey: "_webProcessIdentifier") as? Int32, kill(process, SIGKILL) == 0 else {
+            throw Trouble(description: "the page's process could not be ended")
+        }
         try await until("the page is back after its process was ended", seconds: 40) {
             guard self.loads > before else { return false }
             return try await self.live()
