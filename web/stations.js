@@ -35,12 +35,13 @@ export const stopCard = ({ name, code, town }, { lines, next }, alerts, openAler
   next.length ? el('ol', { class: 'line-list' }, ...next.map(departureRow)) : el('p', {}, 'Nothing leaves here any more today.'),
 ];
 
-function departureRow({ line, heading, planned, delay, at }) {
+function departureRow({ line, heading, planned, delay, at, away }) {
   const off = delayShown(planned, at);
+  const where = away ? `${away} ${away === 1 ? 'stop' : 'stops'} away` : off ? `planned ${clock(planned)}` : null; // there is no room for both
   return el('li', {},
     el('span', { class: 'pill' }, line),
     el('div', {}, el('span', { class: 'ends' }, `To ${shortHeading(heading)}`),
-      el('span', { class: 'meta' }, ...(delay === null ? ['planned'] : [el('i', { class: `dot ${punctuality(delay)}` }), off ? `${delayText(off)}, planned ${clock(planned)}` : 'On time']))),
+      el('span', { class: 'meta' }, ...(delay === null ? ['planned'] : [el('i', { class: `dot ${punctuality(delay)}` }), [delayText(off), where].filter(Boolean).join(', ')]))),
     el('span', { class: 'figure' }, clock(at)));
 }
 

@@ -196,6 +196,8 @@ test('the next departures from a stop, with live delays, and without what has le
   const live = (id, more) => ({ given: { id }, ...more });
   assert.deepEqual(board(103, 600, live('A', { leg: 1, delay: 540 }), live('B', { leaves: TEN + 600 })).slice(0, 2), [['4', 'Est', 12, 540], ['4', 'Est', 13, null]]);
   assert.deepEqual(board(103, 100, live('A', { leg: 3, delay: -90 }))[0], ['4', 'Est', 13, null]); // it was early and has left
+  const away = (...live) => p.departures(at(103), { now: TEN + 600, live }).next[0].away;
+  assert.deepEqual([away(live('A', { leg: 1, delay: 540 })), away(live('A', { leg: 2, delay: 540 })), away(live('B', { leaves: TEN + 590 })), away()], [2, 1, null, null]);
   assert.deepEqual(board(110, 0), [['4', 'Ovest', 20, null]]); // nobody gets on where the others end
   assert.deepEqual(board(111, 0), [['9', 'Giro', 700 / 60, null]]);
   assert.deepEqual([...p.departures(at(105), { now: TEN }).lines].sort(), ['4', '9']);

@@ -116,7 +116,8 @@ export class Planner {
 
   /**
    * Which lines stop somewhere today, and the next departures, soonest first: { lines, next: [{ line, heading, planned, delay,
-   * at }] }. The times are epoch seconds, and `delay` is null when the vehicle has not been seen.
+   * at, away }] }. The times are epoch seconds, and `delay` is null when the vehicle has not been seen. Once it is on its way, it
+   * is so many stops `away`, and 1 means that this one is its next.
    */
   departures(stop, { now, live = [], most = 4 }) {
     this.#renew();
@@ -134,7 +135,7 @@ export class Planner {
         const planned = zero + trip.start + trip.times[n];
         const at = planned + (vehicle?.delay ?? 0);
         if (vehicle?.leg >= n || at < now - 30) continue; // it has left
-        found.push({ line: course.line, heading: trip.heading, planned, delay: vehicle?.delay ?? null, at });
+        found.push({ line: course.line, heading: trip.heading, planned, delay: vehicle?.delay ?? null, at, away: vehicle?.leg >= 0 ? n - vehicle.leg : null });
         more--;
       }
     }

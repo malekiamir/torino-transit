@@ -40,7 +40,7 @@ from 1:00 to 4:30.
 - Tap a vehicle to see the path of its trip, and the stops ahead with the times it will be there.
 - The button at the top shows one line alone, with its path and all its stops. That also works for the metro and the suburban
   lines, whose vehicles GTT never shows.
-- Tap a stop on a path to see what leaves there next, live delays included.
+- Tap a stop on a path to see what leaves there next, live delays included, and how many stops away each vehicle is.
 - **Often late** and **Often early** show how often vehicles ran late or early in each part of the city, for all lines or for
   one.
 - An open map takes about 1 MB of data a minute by day, and less in the evening.
