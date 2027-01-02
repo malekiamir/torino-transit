@@ -1,5 +1,7 @@
 // Small helpers for building elements and wording times.
 
+import { dateOf, dayNumber } from './core/clock.js';
+
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -37,8 +39,10 @@ function renew(node, fresh) {
     } else if (one.nodeType === Node.TEXT_NODE) {
       if (before.data !== one.data) before.data = one.data;
     } else {
-      before.onclick = one.onclick; // this one knows what the button is about now
+      [before.onclick, before.onchange] = [one.onclick, one.onchange]; // these know what the button is about now
+      const { value } = one; // of a menu, before its options move
       renew(before, one);
+      if (one.localName === 'select') before.value = value;
     }
   });
   for (const gone of old.slice(now.length)) gone.remove();
@@ -57,6 +61,12 @@ function arrow(path) {
 }
 export const down = () => arrow('M2.5 4.5 6 8l3.5-3.5');
 export const onward = () => arrow('M4.5 2.5 8 6 4.5 9.5');
+
+/** The same cross as the one that closes sheets. */
+export const cross = () => document.getElementById('close-sheet').firstElementChild.cloneNode(true);
+
+/** A line's name. Hollow, like a vehicle on the map that nobody has seen run, when only the timetable speaks for it. */
+export const linePill = ({ line, basis }) => el('span', { class: `pill${basis === 'plan' || basis === 'guess' ? ' unseen' : ''}` }, line);
 
 /** Shares early, on time and late as a bar in three colours. */
 export function splitBar({ early, late }) {
@@ -94,6 +104,16 @@ export function ago(epoch) {
 
 export const clock = (epoch) =>
   new Date(epoch * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
+
+/** How the day of a moment is called next to its time, seen from `now`: '' for the same day, 'tomorrow' or 'on Thursday'. */
+export function dayWord(epoch, now) {
+  const ahead = dayNumber(dateOf(epoch)) - dayNumber(dateOf(now));
+  const weekday = new Date(epoch * 1000).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'Europe/Rome' });
+  return ['', 'tomorrow'][ahead] ?? `on ${weekday}`;
+}
+
+/** 'at 08:28', 'tomorrow at 08:28' or 'on Thursday at 08:28' */
+export const whenText = (epoch, now) => `${dayWord(epoch, now)} at ${clock(epoch)}`.trim();
 
 /** '2026-12-24' -> '24 December' */
 export const onDay = (iso) =>

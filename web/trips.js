@@ -1,10 +1,11 @@
 // The Trips tab: when to be at the stop, how likely the change works out, and when one is there.
 
 import { alertRows, alertSheet } from './alerts.js';
+import { likely } from './core/advice.js';
 import { punctuality } from './core/board.js';
 import { dayNumber, dayOf, dayStart, kindOfDay, nextAt, serviceDay } from './core/clock.js';
 import { shortHeading } from './core/timetable.js';
-import { clock, delayShown, delayText, down, el, fill, minutes, often, onward } from './format.js';
+import { clock, delayShown, delayText, down, el, fill, linePill, minutes, often, onward } from './format.js';
 import { HERE, nameOf, placeList, same, saved, withDetails } from './places.js';
 
 const SAVED = 'trips.json';
@@ -24,19 +25,21 @@ export class Trips {
   #isWaiting; // whether live delays are still on their way
   #planner;
   #position;
+  #notifications;
   #wish = { from: HERE, to: null, when: 'now', by: '09:00', recent: [] }; // places as { name, town, codes }
   #loaded = null;
   #back = null; // the day on which the trip was turned around, to leave now; from the next one on it is as saved
   #unfolded = false; // whether the form is open although nothing is missing
   #day = null; // chosen by hand; otherwise the next one on which the time is still ahead
   #latest = null; // { ways, screen } as last worked out
+  #tapped = null; // the id of a notification whose trip is to be opened once it has been worked out
   #turn = 0; // the number of the latest show(); it ends those before it
 
   /**
    * `sheet` has open(title, content, later), where `later` gives title and content anew, update() and close(). `live()` gives
-   * the vehicles on the map, none without a connection. `position` comes from position.js.
+   * the vehicles on the map, none without a connection. `position` comes from position.js, and `notifications` from leave.js.
    */
-  constructor({ engine, planner, position, files, sheet, live, isWaiting }) {
+  constructor({ engine, planner, position, files, sheet, live, isWaiting, notifications }) {
     this.#engine = engine;
     this.#files = files;
     this.#sheet = sheet;
@@ -44,6 +47,7 @@ export class Trips {
     this.#isWaiting = isWaiting;
     this.#planner = planner;
     this.#position = position;
+    this.#notifications = notifications;
     $('trips-title').addEventListener('click', ({ target }) => {
       if (!target.closest('button')) return;
       this.#unfolded = !this.#unfolded;
@@ -85,6 +89,7 @@ export class Trips {
     if (!$('trip-answer').childElementCount) this.#say('Working it out…');
     await this.#planner.prepare(Date.now() / 1000);
     if (turn !== this.#turn) return;
+    this.#openTapped();
     const { from, to } = this.#trip;
     const goal = this.#find(to);
     if (!goal) return this.#say('Where do you want to go?', 'Choose a stop as “To”. The app remembers it.');
@@ -216,31 +221,28 @@ export class Trips {
       this.#fillForm({ missing: true });
       $('trip-back').hidden = true; // there is no way back from nowhere
     }
-    answer(el('div', { class: 'card static' }, el('strong', {}, title), ...lines.map((line) => el('p', {}, line))));
+    this.#put([el('div', { class: 'card static' }, el('strong', {}, title), ...lines.map((line) => el('p', {}, line)))]);
+  }
+
+  /** Puts an answer below the trips that somebody wants to be told about. `shown` is the one of those that it is about, if any. */
+  #put(parts, shown) {
+    const node = $('trip-answer');
+    fill(node, this.#notifications.rows(shown, (id) => this.openTapped(id)), ...parts);
+    const said = [node.querySelector('.state, strong'), node.querySelector('.told')].flatMap((one) => one?.textContent ?? []).join('. ');
+    if ($('trip-said').textContent !== said) $('trip-said').textContent = said; // the headline, and only when it changes
   }
 
   #showWays(from, to) {
     const now = Date.now() / 1000;
     const trip = this.#trip;
     const wanted = trip.when === 'by' ? this.#when() : {};
-    const live = this.#live();
-    const { day, walk, ways, late, unplanned } = this.#planner.ways(from, to, { now, ...wanted, live });
+    const { day, walk, ways, late, unplanned } = this.#planner.ways(from, to, { now, ...wanted, live: this.#live() });
     if (walk !== null && walk < 60) return this.#say('That is right here', 'Less than a minute on foot.');
-    const zero = dayStart(day);
-    const today = day === serviceDay(now);
-    const byNow = trip.when === 'now' || late;
-    const screen = {
-      zero,
-      at: (seconds) => clock(zero + seconds),
-      by: (seconds) => clock(zero + Math.ceil(seconds / 60) * 60), // arrivals are rounded up, so that nobody is there too late
-      goal: trip.to.here ? 'your position' : nameOf(trip.to),
-      now: today ? now - zero : null,
-      day: today ? 'today' : dayName(day).split(',')[0],
-      wanted: trip.by,
-      late,
-      alerts: (way) => this.#alertsOf(way, zero),
-      openAlert: (one) => this.#sheet.open(...alertSheet(one)),
-    };
+    const goal = trip.to.here ? 'your position' : nameOf(trip.to);
+    const wish = { day, by: wanted.by, goal: trip.to.here ? 'your destination' : goal }; // the phone may be elsewhere by then
+    const screen = this.#screenOf(day, {
+      goal, wanted: trip.by, late, isForNow: trip.when === 'now' || late, notify: (way) => this.#notifications.partsFor(way, wish),
+    });
     this.#latest = { ways, screen };
     if (this.#sheet.update()) return; // the rest once that is closed
 
@@ -248,7 +250,7 @@ export class Trips {
     this.#fillForm({ missing: !best && walk === null });
     const parts = [];
     if (late && !best) parts.push(el('p', { class: 'note' }, `It is too late to be there by ${trip.by}.`));
-    if (best) parts.push(bestCard(best, screen, { days: this.#planner.days, live: !(byNow && today) || live.length ? 'here' : this.#isWaiting() ? 'coming' : 'missing' }));
+    if (best) parts.push(bestCard(best, screen, this.#planner.days));
     if (walk) parts.push(el('div', { class: 'card static' }, el('strong', {}, best ? 'Or on foot' : 'Go on foot'), el('p', {}, `About ${minutes(walk)} min.`)));
     if (unplanned) {
       parts.push(el('div', { class: 'card static' }, el('strong', {}, 'GTT has not planned that day yet'),
@@ -260,14 +262,35 @@ export class Trips {
     if (others.length) {
       parts.push(
         el('div', { class: 'list-tools' }, el('h2', {}, 'Other ways'), el('span', { class: 'meta' }, others.some(isKnown) ? 'usually there' : 'planned there')),
-        el('ol', { class: 'line-list wide' }, ...others.map((way) => otherRow(way, best, screen, () => this.#open(keyOf(way))))),
+        el('ol', { class: 'line-list wide' }, ...others.map((way) => otherRow(way, best, screen, () => this.#openWay(keyOf(way))))),
       );
     }
     if (trip.to.codes) {
       parts.push(el('button', { class: 'onward', type: 'button', 'data-key': 'areas', 'aria-haspopup': 'dialog', onclick: () => this.#openAreas() },
         `Which neighbourhoods get to ${trip.to.name} fastest?`, onward()));
     }
-    answer(...parts);
+    this.#put(parts, best && this.#notifications.entryOf(best, wish));
+  }
+
+  /**
+   * What the screen says about a way besides the way itself. `isForNow` tells whether live delays matter, and `notify(way)` gives
+   * what to show about a notification.
+   */
+  #screenOf(day, { isForNow, ...more }) {
+    const now = Date.now() / 1000;
+    const zero = dayStart(day);
+    const today = day === serviceDay(now);
+    return {
+      ...more,
+      zero,
+      at: (seconds) => clock(zero + seconds),
+      by: (seconds) => clock(zero + Math.ceil(seconds / 60) * 60), // arrivals are rounded up, so that nobody is there too late
+      now: today ? now - zero : null,
+      day: today ? 'today' : dayName(day).split(',')[0],
+      live: !(isForNow && today) || this.#live().length ? 'here' : this.#isWaiting() ? 'coming' : 'missing',
+      alerts: (way) => this.#alertsOf(way, zero),
+      openAlert: (one) => this.#sheet.open(...alertSheet(one)),
+    };
   }
 
   /** What GTT says about each ride of a way: a list for each. */
@@ -276,19 +299,54 @@ export class Trips {
     return this.#engine.alerts?.ofRides(rides, Date.now() / 1000) ?? rides.map(() => []);
   }
 
+  /** Opens a sheet with one of the other ways. */
+  #openWay(key) {
+    this.#open(() => {
+      const { ways, screen } = this.#latest;
+      const way = ways.find((one) => keyOf(one) === key);
+      return way && { way, screen, best: ways[0] };
+    });
+  }
+
+  /** Opens a sheet with the trip of a notification, as soon as it has been worked out. */
+  openTapped(id) {
+    this.#tapped = id;
+    this.#openTapped();
+  }
+
+  #openTapped() {
+    const id = this.#tapped;
+    if (!id) return;
+    const { entry, way } = this.#notifications.find(id);
+    if (way === undefined || (!way && this.#isWaiting())) return; // not worked out yet, or a late vehicle only seems to have left
+    this.#tapped = null;
+    if (!way) return this.#sheet.open(...this.#notifications.lostSheet(entry));
+    this.#open(() => {
+      const { entry, way } = this.#notifications.find(id);
+      if (!way) return null;
+      const { goal, by, day } = entry;
+      return { way, best: way, screen: this.#screenOf(day, {
+        goal, wanted: by === undefined ? null : clock(dayStart(day) + by), isForNow: true, notify: () => this.#notifications.partsOf(entry),
+      }) };
+    });
+  }
+
   /**
-   * Opens a sheet with one of the ways, and keeps it up to date until its first vehicle has left. After that it stays as it is,
-   * and so it does while the way is not among the best: whoever has set out still needs to know where to change.
+   * Opens a sheet with a way, and keeps it up to date until its first vehicle has left. After that it stays as it is, and so it
+   * does while `find()` has nothing: whoever has set out still needs to know where to change. Otherwise that gives
+   * { way, screen, best }, with what #screenOf() says and the best of all ways.
    */
-  #open(key) {
+  #open(find) {
     let last = null; // how the way was when it was last worked out
     const now = () => {
       const time = Date.now() / 1000;
-      const { ways, screen } = this.#latest;
-      const way = !(last?.leaves < time) && ways.find((one) => keyOf(one) === key);
-      if (way) last = { way, screen, best: ways[0], at: time, leaves: screen.zero + expected(likely(way.legs[0])) };
-      return last && [headOf(last), el('div', {},
-        way ? null : el('p', { class: 'note' }, `This is how it looked at ${clock(last.at)}.`), roughText(last.way), legList(last.way, { ...last.screen, openAlert }))];
+      const found = last?.leaves < time ? null : find();
+      if (found) last = { ...found, at: time, leaves: found.screen.zero + expected(likely(found.way.legs[0])) };
+      if (!last) return null;
+      const { way, screen, best } = last;
+      const news = found ? [walkText(way, screen), ...(isLastChance(way, best) ? [] : screen.notify(way)), liveText(screen)]
+        : [el('p', { class: 'note' }, `This is how it looked at ${clock(last.at)}.`)];
+      return [headOf(last), el('div', { class: 'way' }, ...news, roughText(way), legList(way, { ...screen, openAlert }))];
     };
     const openAlert = (one) => this.#sheet.open(...alertSheet(one, () => this.#sheet.open(...now(), now)));
     const shown = now();
@@ -322,12 +380,6 @@ export class Trips {
       el('h2', {}, 'Towns around Turin'),
       rows(areas.filter((area) => !area.inTown))));
   }
-}
-
-function answer(...parts) {
-  fill($('trip-answer'), ...parts);
-  const said = $('trip-answer').querySelector('.state, strong')?.textContent ?? '';
-  if ($('trip-said').textContent !== said) $('trip-said').textContent = said; // the headline, and only when it changes
 }
 
 // --- names ---
@@ -374,8 +426,20 @@ function headOf({ way, screen, best }) {
   return `Be at ${on.name}${isOtherPole(on, best.legs[0].on) ? `, stop ${on.code},` : ''} by ${screen.at(way.be)}`;
 }
 
-/** `live` tells whether live delays are 'here', 'coming' or 'missing'. */
-function bestCard(way, screen, { days, live }) {
+/** When to set out, unless the walk is too short to be worth saying. */
+function walkText(way, screen) {
+  const walk = minutes(way.walks[0]);
+  return walk > 1 ? el('p', {}, `About ${walk} min on foot, so leave ${screen.now !== null && way.setOut < screen.now + 60 ? 'now' : `by ${screen.at(way.setOut)}`}.`) : null;
+}
+
+/** What to say while there are no live delays. */
+function liveText({ live }) {
+  if (live === 'coming') return el('p', { class: 'meta' }, 'Getting the live delays…');
+  return live === 'missing' ? el('p', { class: 'alert' }, 'No live delays just now. This is how it usually runs.') : null;
+}
+
+/** `days` is on how many this phone saw the lines run. */
+function bestCard(way, screen, days) {
   const label = isRough(way) ? 'Best guess so far' : 'Best choice';
   const left = screen.now === null ? null : Math.floor((way.be - screen.now) / 60);
   const parts = [
@@ -384,17 +448,14 @@ function bestCard(way, screen, { days, live }) {
       el('div', { class: 'state' }, el('span', {}, 'Be at ', el('b', {}, way.legs[0].on.name), ' by'), ' ', el('span', { class: 'moment' }, screen.at(way.be))),
       el('span', { class: 'soon' }, left === null || left >= 60 ? screen.day : left < 1 ? 'now' : `in ${left} min`)),
   ];
-  const walk = minutes(way.walks[0]);
-  if (walk > 1) parts.push(el('p', {}, `About ${walk} min on foot, so leave ${screen.now !== null && way.setOut < screen.now + 60 ? 'now' : `by ${screen.at(way.setOut)}`}.`));
-  if (live === 'missing') parts.push(el('p', { class: 'alert' }, 'No live delays just now. This is how it usually runs.'));
-  return el('div', { class: 'card static trip' }, ...parts, roughText(way), legList(way, screen), live === 'coming' ? el('p', { class: 'meta foot' }, 'Getting the live delays…') : footOf(way, days)); // in the last line, so that nothing jumps when they are here
+  parts.push(walkText(way, screen), ...screen.notify(way));
+  const isComing = screen.live === 'coming'; // then it says so in the last line, so that nothing jumps when they are here
+  return el('div', { class: 'card static trip' }, ...parts, isComing ? null : liveText(screen), roughText(way), legList(way, screen),
+    isComing ? el('p', { class: 'meta foot' }, 'Getting the live delays…') : footOf(way, days));
 }
 
 /** When a trip leaves, as far as anyone can tell: a vehicle on its way is as late or early as it is now. */
 const expected = (trip) => trip.leaves + (trip.delay ?? 0);
-
-/** The trip one gets most often. */
-const likely = (leg) => leg.trips.find((trip) => trip.odds >= 0.5) ?? leg.trips[0];
 
 /** Stops of the same name that are not the same: only their numbers tell them apart. */
 const isOtherPole = (a, b) => a !== b && a.name === b.name;
@@ -406,7 +467,7 @@ function legList(way, screen) {
     const trip = likely(leg);
     const where = n ? `from ${leg.on.name}${isOtherPole(leg.on, way.legs[n - 1].off) ? `, stop ${leg.on.code}` : ''}` : way.legs.length > 1 ? `off at ${leg.off.name}` : 'no change';
     return el('li', {},
-      pillOf(leg),
+      linePill(leg),
       el('div', {}, el('span', { class: 'ends' }, `To ${shortHeading(trip.heading)}, ${where}`),
         el('span', { class: 'meta' }, ...(n ? [changeText(way, screen)] : departureText(leg, trip, screen)))),
       el('span', { class: 'figure' }, screen.at(expected(trip))),
@@ -418,9 +479,6 @@ function legList(way, screen) {
       el('span', { class: 'meta' }, known ? sureText(way, screen) : 'if the metro is on time')),
     el('span', { class: 'figure' }, screen.by(way.usual))));
 }
-
-/** A line's name. Hollow, like a vehicle on the map that nobody has seen run, when only the timetable speaks for it. */
-const pillOf = (leg) => el('span', { class: `pill${leg.basis === 'plan' || leg.basis === 'guess' ? ' unseen' : ''}` }, leg.line);
 
 function sureText(way, { by, late, wanted }) {
   const guess = isRough(way);
@@ -471,7 +529,7 @@ function otherRow(way, best, screen, onclick) {
     alerts ? `${alerts} ${alerts === 1 ? 'alert' : 'alerts'}` : null,
   ].filter(Boolean);
   return el('li', {}, el('button', { type: 'button', 'data-key': keyOf(way), 'aria-haspopup': 'dialog', onclick },
-    el('span', { class: 'pills' }, ...way.legs.map(pillOf)),
+    el('span', { class: 'pills' }, ...way.legs.map(linePill)),
     el('div', {},
       el('span', { class: 'ends' }, isLastChance(way, best) ? `Last chance at the stop: ${screen.at(way.be)}` : `Be at ${place} by ${screen.at(way.be)}`),
       el('span', { class: 'meta' }, ...lines.flatMap((line, n) => (n ? [el('br'), line] : [line])))),

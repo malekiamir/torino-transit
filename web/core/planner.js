@@ -1,6 +1,6 @@
 // Answers what the Trips tab asks: which places there are, when to leave, and how far the city is from somewhere.
 
-import { advise, SURE } from './advice.js';
+import { advise, adviseAgain, adviseOn, SURE } from './advice.js';
 import { areasOf, rank } from './areas.js';
 import { dayStart, kindOfTraffic, serviceDay } from './clock.js';
 import { distance, flat } from './place.js';
@@ -92,14 +92,8 @@ export class Planner {
     const vehicles = underway(live, now);
     const ask = (when, aim) => {
       const plan = this.#planOf(when, aim.now);
-      const onTheWay = when === today ? vehicles : new Map();
-      const search = (metres) => advise(plan, this.#stops, this.#access(from, plan, metres), this.#access(to, plan, metres), {
-        ...aim,
-        gone: ({ trip, on }) => onTheWay.get(trip.id)?.leg >= on,
-        live: ({ trip }, n) => (onTheWay.has(trip.id) ? this.#fromNow(trip, n, onTheWay.get(trip.id), clock) : null),
-        // The metro is never seen, but it keeps to its times.
-        usual: ({ course, trip }, n) => (course.mode === 'metro' ? null : this.#usual.delays(course, trip, n, plan.kind)),
-      });
+      const known = this.#known(plan, when === today ? vehicles : new Map(), clock);
+      const search = (metres) => advise(plan, this.#stops, this.#access(from, plan, metres), this.#access(to, plan, metres), { ...aim, ...known });
       let ways = search(TO_STOP);
       if (!ways.length) ways = search(TO_FAR_STOP);
       // Nobody rides to walk just as far, or when setting out on foot at once does as well.
@@ -112,10 +106,47 @@ export class Planner {
     if (by === undefined) return { day: today, walk, ways: ask(today, { now: clock }), late: false };
     const ways = ask(day, { until: by });
     if (day !== today) return { day, walk, ways, late: false };
-    const start = (way) => (from.stops && way.walks[0] < UNSAID ? way.be : way.setOut);
+    const start = (way) => (from.stops ? startOf(way) : way.setOut);
     if ((ways.length ? start(ways[0]) : by - (walk ?? 0)) >= clock) return { day, walk, ways: ways.filter((way) => start(way) >= clock), late: false };
     const next = ask(today, { now: clock, wanted: by }); // often still in time, because the advice leaves some room
     return { day, walk, ways: next, late: !(next[0]?.inTime >= SURE) };
+  }
+
+  /**
+   * Works out a way from ways() once more, with the same lines and stops. `chosen` is { day, legs: [{ route, direction, on, off }],
+   * walks, by, leaves }, with the numbers of the stops. With `by`, a better vehicle may take the place of the one in question, as
+   * long as there is time to set out for it. Otherwise it stays with the one that is planned to leave the first stop at `leaves`,
+   * and tells when to be there, also to somebody who is on the way to it. Gives null if that vehicle has left, or if the way no
+   * longer works out.
+   */
+  again({ day, legs, walks, by, leaves }, { now, live = [] }) {
+    this.#renew();
+    const stop = (code) => this.#timetable.stops.find((one) => one.code === code);
+    const chosen = { walks, legs: legs.map(({ route, direction, on, off }) => {
+      const { line, mode } = this.#timetable.routes.get(route) ?? {};
+      return { route, direction, line, mode, on: stop(on), off: stop(off) };
+    }) };
+    if (!this.covers(day)) return null;
+    const isAhead = day > serviceDay(now);
+    const clock = now - dayStart(day);
+    const known = (plan) => this.#known(plan, isAhead ? new Map() : underway(live, now), clock);
+    if (by !== undefined) {
+      const plan = this.#planOf(day);
+      const way = adviseAgain(plan, chosen, { until: by, ...known(plan) });
+      if (isAhead || (way && startOf(way) >= clock)) return way;
+    }
+    const plan = this.#planOf(day, leaves); // it was found at that hour or before
+    return adviseOn(plan, chosen, { now: clock - walks[0], leaves, wanted: by, ...known(plan) });
+  }
+
+  /** What advice.js asks about the trips of a plan: whether they have left a stop, and how late they are or usually run. */
+  #known(plan, vehicles, clock) {
+    return {
+      gone: ({ trip, on }) => vehicles.get(trip.id)?.leg >= on,
+      live: ({ trip }, n) => (vehicles.has(trip.id) ? this.#fromNow(trip, n, vehicles.get(trip.id), clock) : null),
+      // The metro is never seen, but it keeps to its times.
+      usual: ({ course, trip }, n) => (course.mode === 'metro' ? null : this.#usual.delays(course, trip, n, plan.kind)),
+    };
   }
 
   /** Whether GTT's timetable goes as far as this day. */
@@ -244,6 +275,9 @@ export class Planner {
     return this.#plans.get(key);
   }
 }
+
+/** When one has to go for a way. What counts is when to be at the stop if the walk is too short for the screen to mention it. */
+export const startOf = ({ walks: [walk], be, setOut }) => (walk < UNSAID ? be : setOut);
 
 /**
  * What is known by now about the trips of vehicles on the map: trip's id -> { id, leg, delay }, with the id of the vehicle. One

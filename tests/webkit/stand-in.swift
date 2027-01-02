@@ -225,6 +225,55 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         try png.write(to: folder.appending(path: "\(name).png"))
     }
 
+    /// Notifications for two trips of tomorrow: set, set to another time in the menu, tapped while the app is open, and removed.
+    private func notifications() async throws {
+        let told = { try await self.page("return document.querySelector('.trip .told')?.textContent") as? String }
+        let set = { () -> String in
+            try await self.until("the offer to tell when to leave", seconds: 20) {
+                try await self.page("return !!document.querySelector('.trip [data-key=\"tell me\"]')") as? Bool == true
+            }
+            _ = try await self.page("document.querySelector('.trip [data-key=\"tell me\"]').click()")
+            try await self.until("a notification", seconds: 20) { try await told() != nil }
+            return try await told()!
+        }
+        let choose = { (minutes: Int) -> String in
+            let before = try await told()
+            _ = try await self.page("const menu = document.querySelector('.trip select'); menu.value = '\(minutes)'; menu.dispatchEvent(new Event('change'))")
+            try await self.until("\(minutes) minutes before", seconds: 20) { try await told() != before }
+            return try await told()!
+        }
+        let arrive = { (time: String) in
+            _ = try await self.page("const field = document.getElementById('trip-by'); field.value = '\(time)'; field.dispatchEvent(new Event('change'))")
+        }
+        _ = try await page("document.querySelector('input[name=when][value=by]').click()")
+        let usual = try await set()
+        let early = try await choose(15)
+        try await arrive("13:00")
+        let other = try await [set(), choose(30)]
+        try await arrive("09:00") // its menu takes the place of the other one
+        try await until("the first trip again", seconds: 20) { try await told() == early }
+        let menu = try await page("return document.querySelector('.trip select').selectedOptions[0].textContent") as? String
+        guard menu == "15 min before" else { throw Trouble(description: "the menu says \(menu ?? "nothing")") }
+        guard try await choose(5) == usual else { throw Trouble(description: "the menu has changed another notification") }
+        print("notifications:", usual, early, other)
+        try await picture("notification")
+
+        _ = context.evaluateScript("Notification.tapped = [...Notification.pending.values()][0]")
+        _ = try await page("document.dispatchEvent(new Event('visibilitychange'))") // as when a tap brings the app back
+        try await until("a tap opens the trip", seconds: 20) { try await self.page("return !!document.querySelector('#sheet[open] .told')") as? Bool == true }
+        try await Task.sleep(for: .milliseconds(500))
+        try await picture("tapped")
+        _ = try await page("document.querySelector('#sheet [data-key=remove]').click()")
+        try await until("only the other one is left", seconds: 20) {
+            try await self.page("return !document.querySelector('#sheet[open], .trip .told') && document.querySelectorAll('.told-list li').length === 1") as? Bool == true
+        }
+        _ = try await page("document.querySelector('.told-list .close').click()")
+        try await until("both are removed", seconds: 20) {
+            guard self.context.evaluateScript("Notification.pending.size").toInt32() == 0 else { return false }
+            return try await self.page("return !document.querySelector('.told-list')") as? Bool == true
+        }
+    }
+
     func check() async throws {
         run(config: "{ runsInWidget: true }")
         try await until("the widget has looked") { self.ended == "completed" }
@@ -291,6 +340,7 @@ final class StandIn: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             try await self.page("return /^(?!Working|Finding|Where|The app)./.test(document.getElementById('trip-answer').innerText)") as? Bool == true
         }
         print("trip:", try await page("return document.getElementById('trip-answer').innerText.slice(0, 200)") ?? "none")
+        try await notifications()
 
         for view in ["trips", "lines", "about"] {
             _ = try await page("document.querySelector('[data-view=\(view)]').click()")

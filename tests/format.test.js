@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { shortHeading } from '../web/core/timetable.js';
-import { ago, byLine, clock, delayShown, delayText, often, percent } from '../web/format.js';
+import { dayStart } from '../web/core/clock.js';
+import { ago, byLine, clock, dayWord, delayShown, delayText, often, percent, whenText } from '../web/format.js';
 
 test('a destination is short, and it is a place', () => {
   const cases = {
@@ -30,6 +31,12 @@ test('how long ago something was comes in seconds, and then as a time', () => {
   const now = Date.now() / 1000;
   assert.deepEqual([now + 3, now, now - 9, now - 89].map(ago), ['0 s ago', '0 s ago', '9 s ago', '89 s ago']);
   assert.equal(ago(now - 91), `at ${clock(now - 91)}`);
+});
+
+test('a day is called by what it is from here, going by the date and not by the night before', () => {
+  const at = (hours) => dayStart('2027-01-14') + hours * 3600; // a Thursday
+  assert.deepEqual([[8, -2], [8, 0.5], [8, 7], [56, 8], [-2, 8]].map(([then, now]) => dayWord(at(then), at(now))), ['tomorrow', '', '', 'on Saturday', 'on Wednesday']);
+  assert.deepEqual([[8.5, -2], [8.5, 1], [-2, 8]].map(([then, now]) => whenText(at(then), at(now))), ['tomorrow at 08:30', 'at 08:30', 'on Wednesday at 22:00']);
 });
 
 test('lines are sorted the way people count', () => {
