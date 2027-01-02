@@ -21,6 +21,7 @@ const MOST_LOOKS = 300; // how many a widget leaves for the app to go through: 4
 const WIDGET_TIME = 10_000; // ms; iOS ends a widget that takes too long, and nobody knows exactly when
 const PIECE = 2 ** 21; // characters of base64 given to the page at a time; each four stand for three bytes
 const SLIDING = 1500; // ms in which the page slides onto the screen, with some to spare
+const MARK = 'torino-transit-'; // begins the names of this app's notifications, because Scriptable keeps those of all scripts together
 
 const disk = FileManager.local();
 const folder = disk.joinPath(disk.libraryDirectory(), 'torino-transit');
@@ -50,11 +51,52 @@ async function position() {
   }
 }
 
-/** Answers what the page asks for: gtt/<feed>, location, or saved/<file>. */
+let opener = args.queryParameters?.notification ?? null; // the notification that started this script, if it was one
+/** The notification that was tapped last, once. It may also have brought back a script that was still running. */
+function tapped() {
+  const current = Notification.current()?.identifier;
+  const name = opener ?? (current?.startsWith(MARK) ? current.slice(MARK.length) : null);
+  opener = null;
+  if (current?.startsWith(MARK)) Notification.resetCurrent();
+  return { status: 200, data: Data.fromString(JSON.stringify(name)) };
+}
+
+/** Hands a notification to iOS, which shows it at `at`, in epoch seconds, or at once if that has passed. It replaces one of the same name. */
+async function notify(name, { title, body, at }) {
+  const address = URLScheme.forRunningScript();
+  const one = new Notification();
+  Object.assign(one, {
+    identifier: MARK + name, title, body, sound: 'default', threadIdentifier: 'torino-transit',
+    openURL: `${address}${address.includes('?') ? '&' : '?'}notification=${name}`,
+  });
+  const isLater = at * 1000 > Date.now() + 1000;
+  if (isLater) one.setTriggerDate(new Date(at * 1000));
+  try {
+    await one.schedule();
+  } catch (error) {
+    console.warn(`no notification: ${error}`);
+    return { status: 403 };
+  }
+  // If notifications are not allowed, its absence from this list may be the only sign.
+  const isTaken = !isLater || (await Notification.allPending()).some(({ identifier }) => identifier === one.identifier);
+  return { status: isTaken ? 200 : 403 };
+}
+
+async function takeBack(name) {
+  await Notification.removePending([MARK + name]);
+  await Notification.removeDelivered([MARK + name]);
+  return { status: 200 };
+}
+
+/** Answers what the page asks for: gtt/<feed>, location, notification/<name>, or saved/<file>. */
 async function answer({ address, method, body }) {
   const [place, name] = address.split('/');
   if (place === 'gtt') return fromGTT(name, { onlyVersion: method === 'HEAD' });
   if (place === 'location') return position();
+  if (place === 'notification') {
+    if (name === 'tapped') return tapped();
+    return method === 'DELETE' ? takeBack(name) : notify(name, JSON.parse(body));
+  }
   if (place !== 'saved') return { status: 404 };
   if (!name) return { status: 200, data: Data.fromString(JSON.stringify(disk.listContents(folder))) };
   if (!/^\w[\w.-]*$/.test(name)) return { status: 400 };

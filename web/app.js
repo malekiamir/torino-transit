@@ -9,8 +9,9 @@ import { areasSeen } from './core/heat.js';
 import { kindsOf, lineDrawing, tripDrawing, waysOf } from './core/line.js';
 import { Planner } from './core/planner.js';
 import { files } from './files.js';
-import { ago, apart, byLine, clock, dayTime, delayText, el, fill, modeName, number, onDay, onward, percent, span } from './format.js';
+import { ago, apart, byLine, clock, cross, dayTime, delayText, el, fill, modeName, number, onDay, onward, percent, span } from './format.js';
 import { ENOUGH, hourChart } from './hours.js';
+import { Notifications } from './leave.js';
 import { endsOf, renderLines } from './lines.js';
 import { LiveMap, STEPS } from './map.js';
 import { Near } from './near.js';
@@ -64,6 +65,7 @@ const start = () => (started ??= engine.start().then(() => {
   const { value } = document.querySelector('input[name="show"]:checked'); // somebody may have tapped there meanwhile
   if (value !== state.show) showOnMap({ show: value });
   render(); // what needs no live data can be seen at once
+  notifications.update().then((isAny) => isAny && render());
 }).catch((error) => {
   started = null; // the next look tries again
   throw error;
@@ -84,7 +86,10 @@ async function look() {
   }
   state.isWaiting = false;
   renderNotice();
+  const moved = notifications.update();
+  if (state.view === 'trips') await moved; // or the two would tell different times there for a moment
   render();
+  openTapped();
   engine.hear().then((isNews) => isNews && render());
 }
 
@@ -306,8 +311,6 @@ function pairText({ ids: [follower, leader], gap }, id, mode) {
   return `${mode} ${follower} is only ${span(gap)} behind.`;
 }
 
-const cross = () => $('close-sheet').firstElementChild.cloneNode(true);
-
 function areaCard(cell) {
   const other = state.show === 'late' ? 'early' : 'late';
   return [
@@ -437,7 +440,8 @@ const shared = {
   engine, planner, position: new Position(), live: onTheMap, isWaiting: () => state.isWaiting,
   sheet: { open: openSheet, update: updateSheet, close: () => sheet.close() },
 };
-const trips = new Trips({ ...shared, files });
+const notifications = new Notifications({ ...shared, files, onChange: () => state.view === 'trips' && trips.show() });
+const trips = new Trips({ ...shared, files, notifications });
 const near = new Near({ ...shared, recent: (place) => trips.recent(place), openMap: goToDeparture });
 
 // --- lines and about ---
@@ -523,3 +527,14 @@ files.read(LAST_TAB).then((text) => {
   const isKnown = Boolean(document.querySelector(`.tabs [data-view="${view}"]`)); // a later version may have more of them
   if (isKnown && !isTouched) openView(view);
 }).catch((error) => console.warn('no earlier tab:', error));
+
+/** Opens the trip of a notification that was tapped. That may have started the app, or only have brought it back. */
+async function openTapped() {
+  const id = await notifications.tapped();
+  if (!id) return;
+  isTouched = true;
+  openView('trips');
+  trips.openTapped(id);
+}
+document.addEventListener('visibilitychange', () => document.hidden || openTapped());
+openTapped();

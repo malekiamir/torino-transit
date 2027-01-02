@@ -31,7 +31,7 @@ const WORTH_SAYING = 0.05; // a trip that is taken less often than this is left 
  */
 export function advise(plan, stops, from, to, { now, until, wanted = until, live = () => null, usual = () => null, gone = () => false }) {
   const aim = until === undefined ? { now } : { until };
-  const windows = until === undefined ? [[now - LATE_VEHICLES, now + LOOK_BACK]] : [[until - LOOK_BACK, until], [until - 3 * LOOK_BACK, until]];
+  const windows = until === undefined ? [[now - LATE_VEHICLES, now + LOOK_BACK]] : windowsUntil(until);
   const searches = windows.map(([after, before]) => {
     const about = { after, before: before + LATER, gone };
     let planned = null;
@@ -53,6 +53,41 @@ export function advise(plan, stops, from, to, { now, until, wanted = until, live
   }
   return [];
 }
+
+/**
+ * Works out one of these ways once more, later on: when to be at the same stop, to be there at `until` with whatever vehicle of
+ * the same lines. `chosen` is { legs, walks } of the way. Null if it no longer works out.
+ */
+export function adviseAgain(plan, chosen, { until, ...known }) {
+  const ways = windowsUntil(until).map((window) => prepareChosen(plan, chosen, window, known));
+  for (const share of [SURE, TIGHT]) {
+    for (const way of ways) {
+      const found = judge(way, { until }, share);
+      if (found) return describe(found, until);
+    }
+  }
+  return null;
+}
+
+/**
+ * The same for somebody who counts on one vehicle: the one that is planned to leave the first stop at `leaves`. They can set out
+ * at `now`, or later if there is time. Null once that vehicle has left.
+ */
+export function adviseOn(plan, chosen, { now, leaves, wanted, ...known }) {
+  const way = prepareChosen(plan, chosen, [leaves - LATE_VEHICLES, leaves], known);
+  const mine = way.legs[0].runs.find((run) => run.leaves === leaves);
+  if (!mine) return null;
+  const aim = { now: Math.max(now, inTimeFor(mine) - way.walks[0]) };
+  const found = judge(way, aim, SURE) ?? judge(way, aim, TIGHT);
+  const shown = found && describe(found, wanted);
+  return shown && likely(shown.legs[0]).leaves <= leaves ? shown : null;
+}
+
+const prepareChosen = (plan, chosen, [after, before], { live = () => null, usual = () => null, gone = () => false }) =>
+  prepare(plan, chosen, { after, before: before + LATER, gone, expect: (run, n) => live(run, n) ?? usual(run, n) });
+
+/** When a first ride may leave, if one has to be there at `until`. The second try is for when the first finds nothing. */
+const windowsUntil = (until) => [[until - LOOK_BACK, until], [until - 3 * LOOK_BACK, until]];
 
 /** The best first. Of ways that end in the very same vehicle, that is the one without a change before it. */
 const best = (judged) => judged.filter(Boolean).sort((a, b) => a.rank - b.rank || a.usual - b.usual || a.legs.length - b.legs.length || b.setOut - a.setOut);
@@ -176,9 +211,13 @@ function lastMoment(way, until, share) {
 function forTheNext(way, time) {
   const taken = play(way, time).map((one) => one.taken[0]).sort((a, b) => a - b);
   const run = way.legs[0].runs[taken[taken.length >> 1]];
-  if (!run) return null;
-  const earliest = early(run.boarding);
-  return Math.floor((run.leaves + (run.boarding?.live ? earliest : Math.min(0, earliest))) / 60) * 60;
+  return run ? inTimeFor(run) : null;
+}
+
+/** When to be there for a vehicle: the minute that is early enough even if it leaves ahead of time. */
+function inTimeFor({ leaves, boarding }) {
+  const earliest = early(boarding);
+  return Math.floor((leaves + (boarding?.live ? earliest : Math.min(0, earliest))) / 60) * 60;
 }
 
 /** The delay at which a vehicle has not left yet 9 times out of 10. */
@@ -197,6 +236,9 @@ function basisOf({ boarding, leaving }) {
 
 /** How late a vehicle is on its way, as the map has it too; null if it has not been seen. */
 const delayNow = ({ boarding }) => (boarding?.live ? boarding.now : null);
+
+/** The trip one gets most often, of those that a leg lists. */
+export const likely = (leg) => leg.trips.find((trip) => trip.odds >= 0.5) ?? leg.trips[0];
 
 /** What the screen shows of a way. */
 function describe({ legs, walks, plays, be, setOut, usual, sure }, until) {

@@ -317,10 +317,23 @@ dialog:has(.stops) #sheet-body { padding-bottom: calc(1rem + env(safe-area-inset
 .stops small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trip .line-list li:last-child { padding-bottom: 0; }
 .trip .alert { margin-top: 0.25rem; }
+.trip .actions + .alert, .way .actions + p { margin-top: 0.75rem; }
 .trip .line-list .ends, dialog .line-list .ends { display: block; } /* where to get off must not be cut short */
 #trip-answer h2 { margin: 0; }
 #trip-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* only read out loud */
 .line-list.areas button { padding: 0.5rem 0; }
+
+.told { margin-top: 0.5rem; font-weight: 500; }
+.card .told { color: var(--ink); }
+.way p { margin-top: 0.25rem; }
+.told-list { padding-block: 0; }
+.told-list .line-list { margin-top: 0; }
+.told-list .line-list li { display: grid; grid-template-columns: 1fr 44px; gap: 0; margin-right: -0.75rem; padding: 0; }
+.told-list .line-list li:first-child { border-top: 0; }
+.told-list .line-list li > button:first-child { grid-template-columns: minmax(3.5rem, max-content) 1fr 11px; padding: 0.625rem 0; }
+.told-list .line-list li > button > svg { width: 11px; height: 11px; color: var(--ink-2); }
+.told-list .line-list .close { position: static; grid-template-columns: none; width: 44px; padding: 0; }
+.told-list .line-list .close svg { width: 16px; height: 16px; }
 
 .trip-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .trip-head h1 button { min-height: 44px; font-weight: inherit; letter-spacing: inherit; text-align: left; }

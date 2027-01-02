@@ -23,9 +23,12 @@ export function dayStart(day) {
 
 export const hourOf = (at) => Number(romeHour.format(at * 1000));
 
+/** The date of a moment in Turin, as in '2026-12-24'. */
+export const dateOf = (at) => romeDate.format(at * 1000);
+
 /** The service day a moment belongs to: until four in the morning, trips still count for the day before. */
 export function serviceDay(at) {
-  const day = romeDate.format(at * 1000);
+  const day = dateOf(at);
   return hourOf(at) < 4 ? dayOf(dayNumber(day) - 1) : day;
 }
 

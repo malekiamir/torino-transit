@@ -68,5 +68,21 @@ const Font = new Proxy({}, { get: () => () => ({}) });
 const Location = { current: async () => ({ latitude: 45.0703, longitude: 7.6869, altitude: 240, horizontalAccuracy: 12 }) };
 const Safari = { open: (url) => native.log(`opened in Safari: ${url}`) };
 const URLScheme = { forRunningScript: () => 'scriptable:///run/Torino%20Transit' };
+const args = { queryParameters: {} };
+
+class Notification {
+  static pending = new Map(); // what iOS has still to show
+  static tapped = null;
+  setTriggerDate(date) { this.date = date; }
+  async schedule() {
+    Notification.pending.set(this.identifier, this);
+    native.log(`notification for ${this.date}: ${this.title} | ${this.body.replaceAll('\n', ' | ')}`);
+  }
+  static allPending = async () => [...Notification.pending.values()];
+  static removePending = async (names) => names.forEach((name) => Notification.pending.delete(name));
+  static removeDelivered = async () => {};
+  static current = () => Notification.tapped;
+  static resetCurrent = () => (Notification.tapped = null);
+}
 const Script = { setWidget: (widget) => native.log(`widget: ${widget.lines.join(' | ')}`), complete: () => {} };
 globalThis.console = Object.fromEntries(['log', 'warn', 'error'].map((kind) => [kind, (...what) => native.log(`script ${kind}: ${what.join(' ')}`)]));

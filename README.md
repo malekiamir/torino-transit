@@ -1,8 +1,9 @@
 # Torino Transit for the iPhone
 
 A live map of GTT's buses and trams in Turin. They move as they do in the streets, and each one shows which way it goes and
-how late or early it really is. The app also lists what leaves near you. It learns how the lines usually run, and tells you
-when to be at the stop. The phone does all the work by itself, without a computer, a server or an account.
+how late or early it really is. The app also lists what leaves near you. It learns how the lines usually run, tells you when to
+be at the stop, and sends a notification when you have to leave. The phone does all the work by itself, without a computer, a
+server or an account.
 
 It talks to GTT, to OpenFreeMap for the map, and once to unpkg.com for the library that draws the map.
 
@@ -57,6 +58,25 @@ from 1:00 to 4:30.
 The app looks for stops within 500 metres, and within 1,200 if nothing leaves there in the next hour. Every trip appears only at
 the nearest stop where you can get on, or a line would come up again at each stop around you. What you would miss by more than a
 minute is left out. Your position stays on the phone and is not saved.
+
+## When to leave
+
+**Trips** works out when you have to leave. Tap **Tell me when to leave** there, and the iPhone tells you, even if the app is
+closed.
+
+- The notification comes 5 minutes before you have to leave. A menu changes that, and the app remembers it. If the app does not
+  know how far you walk, because your trip starts at a stop, it goes by when to be there. Then choose more minutes.
+- While the app is open, the notification moves along with the live delays. Once the app is closed, it stays as it is. Tap it to
+  check again: if you have 3 minutes more by then, it comes once more.
+- With **Arrive by**, it takes another vehicle of the same lines if yours runs too late. With **Leave now**, it stays with the
+  vehicle you saw.
+- There can be several. They stand at the top of Trips, and each goes away once its vehicle has left.
+
+The notifications come from Scriptable, so the iPhone has to allow those: see **Notifications** in its settings. Two things can
+still hold them back: a Focus such as Do Not Disturb, unless you allow Scriptable in it, and the Scheduled Summary, if Scriptable
+is part of it. While the app is closed, they do not hear of new alerts or of trips that GTT drops.
+
+The app keeps the trip and how long you walk, but not where you are.
 
 ## What GTT announces
 
@@ -170,9 +190,9 @@ node dev.mjs   # try the screens in a browser, at http://localhost:8010
 
 | Folder | Holds |
 |---|---|
-| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, what leaves nearby, finding and judging trips, which alerts matter |
+| `web/core/` | reading GTT's data, placing and moving vehicles, paths and directions, bunching, the phone's own record, what leaves nearby, finding and judging trips, when to leave for one, which alerts matter |
 | `web/` | the screens |
-| `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, draws the widget |
+| `scriptable/` | what surrounds them: fetches from GTT, keeps files, gives the location, hands over notifications, draws the widget |
 | `ios/` | the same job in an app of its own |
 
 On GitHub, **Actions** offers two workflows. Both run on Macs, whose minutes cost build time in a private copy.

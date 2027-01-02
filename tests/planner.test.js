@@ -64,6 +64,64 @@ test('a short walk between the poles of a stop, which the screen does not mentio
   assert.equal(go(1190, p.placeAt(along(0, 30).lat, along(0, 30).lon)).late, true); // but from where the phone is, a walk is a walk
 });
 
+/** What is kept of a way to work it out again. */
+const kept = ({ legs, walks }, { day = TUESDAY, by } = {}) => ({
+  day, by, walks, leaves: legs[0].trips[0].leaves, legs: legs.map(({ route, direction, on, off }) => ({ route, direction, on: on.code, off: off.code })),
+});
+
+test('a way that was chosen can be worked out again, and is the same if nothing has changed', async () => {
+  const { planner: p, place } = await planner();
+  const [from, to] = [p.placeAt(along(0, 300).lat, along(0, 300).lon), place('stop 9')];
+  for (const options of [{ now: TEN - 50_000, day: TUESDAY, by: ten + 1800 }, { now: TEN, day: TUESDAY, by: ten + 1800 }, { now: TEN }]) {
+    const [way] = p.ways(from, to, options).ways;
+    assert.deepEqual(p.again(kept(way, options), options), way);
+  }
+});
+
+test('to be there in time, another vehicle takes the place of one that runs too late, as long as one can set out for it', async () => {
+  const { planner: p, place } = await planner();
+  const way = p.ways(place('stop 3'), place('stop 9'), { now: TEN - 50_000, day: TUESDAY, by: ten + 1800 }).ways[0];
+  const again = (now, ...live) => p.again(kept(way, { by: ten + 1800 }), { now: TEN + now, live });
+  assert.deepEqual([minutes(way.be), minutes(way.usual)], [23, 29]); // the 10:20, which is at stop 3 at 10:23
+  const late = (now) => vehicle('A2', { leg: 0, delay: 300 });
+  assert.deepEqual([minutes(again(700, late()).be), again(700, late()).inTime], [13, 1]); // the 10:10 is there at 10:13
+  const stuck = again(790, late()); // too late for that one, so what counts is when to be there for the other
+  assert.deepEqual([stuck.legs[0].trips[0].leaves, stuck.legs[0].trips[0].delay, stuck.inTime < 0.1], [ten + 1380, 300, true]);
+});
+
+test('to leave now, a chosen way stays with its vehicle, also for somebody on the way to the stop, until that has left', async () => {
+  const { planner: p, place } = await planner();
+  const from = p.placeAt(along(3, 300).lat, along(3, 300).lon); // five minutes from stop 3
+  const way = p.ways(from, place('stop 9'), { now: TEN }).ways[0];
+  assert.deepEqual([minutes(way.be), way.walks[0]], [13, 300]);
+  const again = (now, ...live) => p.again(kept(way), { now: TEN + now, live });
+  assert.equal(minutes(again(600).be), 13); // setting out at 10:10 would be too late, but they are on the way
+  assert.equal(minutes(again(600, vehicle('B', { leg: 0, delay: 200 })).legs[0].trips[0].delay + ten), 200 / 60);
+  assert.equal(minutes(again(900, vehicle('B', { leg: 2, delay: 200 })).be), 15);
+  assert.equal(again(900), null); // it was due at 10:13, and nobody has seen it
+  assert.equal(again(700, vehicle('B', { leg: 3, delay: -90 })), null); // it was early
+});
+
+test('a chosen way is given up when its stop, its line or its day is gone', async () => {
+  const { routes, trips } = stored();
+  const { planner: p, place } = await planner({ more: { routes: [...routes, ['M1', 'M1', 'metro', '']], trips: { ...trips, S: [2, 0, 0, 0, 0, ten + 1200, 0] } } });
+  const options = { now: TEN - 50_000, day: TUESDAY, by: ten + 1800 };
+  const ways = p.ways(place('stop 0'), place('stop 9'), options).ways.map((way) => kept(way, options));
+  const [tram, metro] = ['4U', 'M1'].map((route) => ways.find(({ legs }) => legs[0].route === route));
+  const change = (more) => p.again({ ...tram, legs: [{ ...tram.legs[0], ...more }] }, options);
+  assert.ok(change({}));
+  assert.deepEqual([change({ on: 999 }), change({ off: 999 }), change({ route: '5U' }), change({ direction: 1 })], Array(4).fill(null));
+  // Another day lends its metro to one on which GTT forgot it, but not to one that GTT has not planned yet.
+  assert.deepEqual(['2026-12-16', '2027-01-12'].map((day) => Boolean(p.again({ ...metro, day }, options))), [true, false]);
+});
+
+test('a vehicle on the road today says nothing about the same trip of another day', async () => {
+  const { planner: p, place } = await planner();
+  const options = { now: TEN + 600, day: '2026-12-16', by: ten + 1800 };
+  const [way] = p.ways(place('stop 0'), place('stop 9'), options).ways;
+  assert.deepEqual(p.again(kept(way, options), { ...options, live: [vehicle('A2', { leg: 4, delay: 900 })] }), way);
+});
+
 test('live vehicles count: a late one can still be caught, one that has passed is gone', async () => {
   const { planner: p, place } = await planner();
   const go = (...live) => p.ways(place('stop 3'), place('stop 9'), { now: TEN + 300, live }).ways[0];
@@ -297,6 +355,9 @@ test('in the small hours the first trips of the morning are the next ones, but n
   assert.deepEqual([2, 14.9, 16.5].map(card), [[['9'], []], [['9'], []], [['4', '9'], [18.5]]]); // noon, nearly one at night, half past two
   const [way] = p.ways(place('stop 0'), place('stop 9'), { now: sunday + 17 * 3600 }).ways;
   assert.equal(way.legs[0].trips[0].leaves / 3600, 28.5);
+  const again = (hours) => p.again(kept(way, { day: '2026-12-20' }), { now: sunday + hours * 3600 });
+  assert.deepEqual(again(17), way);
+  assert.deepEqual([18.2, 18.6].map((hours) => again(hours)?.be), [way.be, undefined]); // Monday has begun
 });
 
 test('departures go by the timetable of the moment', async () => {

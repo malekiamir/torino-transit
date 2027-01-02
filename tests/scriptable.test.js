@@ -22,7 +22,8 @@ const quick = (then, ms) => setTimeout(then, ms / 100);
  * Runs the script in a pretend Scriptable until `page` is through. `page` plays the app's code on the web page, `gtt` says
  * what GTT answers, by the end of the address, and `files` is what the phone keeps.
  */
-async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files = new Map(), config = { runsInApp: true }, location, now }) {
+async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files = new Map(), config = { runsInApp: true }, location, now, notifications = {} }) {
+  const { query, tapped: current = null, others = [], allowed = true, address = 'scriptable:///run/Torino%20Transit' } = notifications;
   const seen = { files, asked: [], opened: [], said: [], loads: 0, calls: 0, atOnce: 0, late: 0, widget: null, completed: false };
   let window, view, close;
   class WebView {
@@ -92,13 +93,29 @@ async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files =
     addText(text) { this.lines.push(text); return {}; }
     addSpacer() {}
   }
+  const phone = { pending: [...others], shown: [], current }; // what iOS has of the notifications of all scripts
+  seen.phone = phone;
+  class Notification {
+    setTriggerDate(date) { this.date = date; }
+    async schedule() {
+      if (allowed === 'no') throw new Error('Notifications are not allowed for this application');
+      if (allowed === 'no, but silent') return;
+      phone.pending = phone.pending.filter((one) => one.identifier !== this.identifier);
+      (this.date ? phone.pending : phone.shown).push(this);
+    }
+    static allPending = async () => phone.pending;
+    static removePending = (names) => (phone.pending = phone.pending.filter((one) => !names.includes(one.identifier)));
+    static removeDelivered = (names) => (phone.shown = phone.shown.filter((one) => !names.includes(one.identifier)));
+    static current = () => phone.current;
+    static resetCurrent = () => (phone.current = null);
+  }
   const Color = class { static dynamic = () => new Color(); };
   const Font = new Proxy({}, { get: () => () => ({}) });
   const globals = {
     Timer: { schedule: (ms, _, then) => ({ timer: quick(then, ms), invalidate() { clearTimeout(this.timer); } }) },
     Data, WebView, Alert, Request, ListWidget, Color, Font, FileManager: { local: () => disk },
     Location: { current: async () => location() }, Safari: { open: (url) => seen.opened.push(url) },
-    URLScheme: { forRunningScript: () => 'scriptable:///run/Torino%20Transit' }, config,
+    URLScheme: { forRunningScript: () => address }, config, args: { queryParameters: query ?? {} }, Notification,
     Script: { setWidget: (widget) => (seen.widget = widget), complete: () => (seen.completed = true) },
     Date: now ? class extends Date { constructor(...what) { super(...(what.length ? what : [now])); } static now = () => now.getTime(); } : Date,
     console: { warn: (text) => (seen.warnings ??= []).push(text), error: (text) => (seen.warnings ??= []).push(text) },
@@ -219,6 +236,57 @@ test('gives the position while it is wanted, and says when it is not allowed', a
       },
     });
   }
+});
+
+const OTHER = { identifier: 'of-another-script' };
+const message = (at, title = 'Leave by 08:33') => ({ method: 'PUT', body: JSON.stringify({ title, body: '10 to Centro', at }) });
+
+test('hands notifications to iOS, replaces and takes back its own, and leaves those of other scripts alone', async () => {
+  const soon = Math.round(Date.now() / 1000) + 600;
+  await scriptable({
+    notifications: { others: [OTHER] },
+    page: async ({ fetch }, { phone }) => {
+      assert.ok((await fetch('notification/a1', message(soon))).ok);
+      assert.ok((await fetch('notification/b2', message(soon))).ok);
+      assert.ok((await fetch('notification/a1', message(soon + 60, 'Leave by 08:34'))).ok);
+      const [, b, a] = phone.pending;
+      assert.deepEqual([phone.pending.length, a.title, a.body, a.date.getTime() / 1000, a.sound], [3, 'Leave by 08:34', '10 to Centro', soon + 60, 'default']);
+      assert.deepEqual([a, b].map((one) => one.openURL), ['scriptable:///run/Torino%20Transit?notification=a1', 'scriptable:///run/Torino%20Transit?notification=b2']);
+      assert.ok((await fetch('notification/late', message(soon - 3600))).ok); // that moment has passed, so it comes at once
+      assert.deepEqual(phone.shown.map((one) => one.title), ['Leave by 08:33']);
+      for (const name of ['a1', 'b2', 'late', 'unknown']) assert.ok((await fetch(`notification/${name}`, { method: 'DELETE' })).ok);
+      assert.deepEqual([phone.pending, phone.shown], [[OTHER], []]);
+    },
+  });
+  await scriptable({
+    notifications: { address: 'scriptable:///run?scriptName=Torino%20Transit' }, // as older versions of Scriptable write it
+    page: async ({ fetch }, { phone }) => {
+      await fetch('notification/a1', message(soon));
+      assert.equal(phone.pending[0].openURL, 'scriptable:///run?scriptName=Torino%20Transit&notification=a1');
+    },
+  });
+});
+
+test('says so when iOS does not take a notification, whether or not Scriptable does', async () => {
+  for (const allowed of ['no', 'no, but silent']) {
+    await scriptable({
+      notifications: { allowed },
+      page: async ({ fetch }) => assert.equal((await fetch('notification/a1', message(Date.now() / 1000 + 600))).status, 403),
+    });
+  }
+});
+
+test('tells once which notification was tapped, if it is one of its own', async () => {
+  const ask = async (notifications) => {
+    const told = [];
+    const { phone } = await scriptable({ notifications, page: async ({ fetch }) => { for (let n = 0; n < 2; n++) told.push(await (await fetch('notification/tapped')).json()); } });
+    return [...told, phone.current];
+  };
+  const own = { identifier: 'torino-transit-a1' };
+  assert.deepEqual(await ask({ query: { notification: 'a1' }, tapped: own }), ['a1', null, null]); // the tap has started the script
+  assert.deepEqual(await ask({ tapped: own }), ['a1', null, null]); // it has brought back a script that was still running
+  assert.deepEqual(await ask({ tapped: OTHER }), [null, null, OTHER]);
+  assert.deepEqual(await ask({}), [null, null, null]);
 });
 
 test('links open in Safari instead of replacing the app', async () => {
