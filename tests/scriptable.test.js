@@ -105,8 +105,11 @@ async function scriptable({ page = async () => {}, sizes = [], gtt = {}, files =
   };
   const script = new AsyncFunction(...Object.keys(globals), SCRIPT)(...Object.values(globals));
   await Promise.race([script, new Promise((resolve) => setImmediate(resolve))]);
-  if (seen.page) await Promise.race([seen.page, script]);
-  close?.();
+  try {
+    if (seen.page) await Promise.race([seen.page, script]);
+  } finally {
+    close?.(); // also if the page found something wrong, because otherwise the script would go on forever
+  }
   await script;
   await new Promise((resolve) => setImmediate(resolve));
   if (view && !view.gone) assert.ok(!seen.waiting, 'nothing waits for the page any more once it is closed');
